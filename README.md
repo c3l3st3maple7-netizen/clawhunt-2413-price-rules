@@ -26,7 +26,7 @@ tests/              # test_api.py(38) · test_price_rules.py(36) · test_adversa
                     # test_migrations.py(6) · test_disclosure.py(7) · test_offline_import.py(2)
 SECURITY.md         # 披露与保密说明：仓库里有什么/没有什么、身份机制为何可公开、私有化选项
 scripts/            # test.sh（本地闸门）· demo.py · export_openapi.py · pg_start/pg_stop · reset_schema
-docs/               # openapi.json · qa-review.md · demo-output.txt · test-results.txt
+docs/               # openapi.json · qa-review.md · demo-output.txt · test-results.txt · offline_soltest.py（7 passed，无数据库）
 .github/workflows/ci.yml
 ```
 
