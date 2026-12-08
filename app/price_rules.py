@@ -66,12 +66,12 @@ def utcnow() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
 
 
-def _as_int(value: Any) -> int | None:
-    """JSON is untyped: int("abc") used to surface as a 500 from the publish endpoint.
+def _issue(path: str, message: str) -> dict[str, str]:
+    return {"path": path, "message": message}
 
-    An integral float (180000.0) is what a JS client sends for an integer field, so it is
-    accepted; booleans, strings and fractional values are rejected.
-    """
+
+def _as_int(value: Any) -> int | None:
+    """JSON is untyped: an integral float is what a JS client sends, bools and strings are not."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -81,17 +81,12 @@ def _as_int(value: Any) -> int | None:
     return None
 
 
-def _issue(path: str, message: str) -> dict[str, str]:
-    return {"path": path, "message": message}
-
-
 def bounded_details(details: Any) -> Any:
     """Sanitised copy of an untrusted document, or 422 when it breaks the input bounds.
 
     Replaces `copy.deepcopy` on request data: only JSON types survive, and size, depth and
-    item counts are capped (see `app.limits`), so a hostile document cannot allocate its way
-    through the service. A document of the wrong shape is still stored and rejected at
-    publish time by `validate()`, so the draft keeps the client's error to fix.
+    item counts are capped (see `app.limits`). A document of the wrong shape is still stored
+    and rejected at publish time by `validate()`, so the draft keeps the client's error.
     """
     try:
         return sanitized_copy(details)
@@ -100,100 +95,55 @@ def bounded_details(details: Any) -> Any:
 
 
 def _validate_products(details: dict[str, Any]) -> list[dict[str, str]]:
+    """Rules 1 (four types), 2 (list/floor prices) and 6 (free days)."""
     errors: list[dict[str, str]] = []
     raw = details.get("products")
     if not isinstance(raw, list) or not raw:
-        return [_issue("products", "规则 1：products 必须是非空数组，四种产品类型都必须有单价")]
+        return [_issue("products", "规则 1：products 必须是非空数组，四种产品类型都要有")]
 
     seen: dict[str, dict[str, Any]] = {}
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
             errors.append(_issue(f"products.{index}", "规则 1：产品条目必须是对象"))
-            continue
-        product_type = item.get("product_type")
-        if not isinstance(product_type, str) or product_type not in PRODUCT_TYPES:
+        elif item.get("product_type") not in PRODUCT_TYPES:
             errors.append(
-                _issue(
-                    f"products.{index}.product_type",
-                    f"规则 1：未知产品类型 {product_type!r}，只允许 "
-                    + "/".join(PRODUCT_TYPES),
-                )
+                _issue(f"products.{index}.product_type",
+                       f"规则 1：未知产品类型 {item.get('product_type')!r}")
             )
-            continue
-        if product_type in seen:
+        elif item["product_type"] in seen:
             errors.append(
-                _issue(f"products.{index}.product_type", f"规则 1：产品类型 {product_type} 重复")
-            )
-            continue
-        seen[product_type] = item
-
-    for product_type in PRODUCT_TYPES:
-        product = seen.get(product_type)
-        if product is None:
-            errors.append(
-                _issue(
-                    f"products.{product_type}.list_price_cents",
-                    f"规则 1：缺少 {product_type}（{PRODUCT_LABELS[product_type]}）的单价，"
-                    "四种产品类型都必须有",
-                )
-            )
-            continue
-
-        list_price = _as_int(product.get("list_price_cents"))
-        if list_price is None:
-            errors.append(
-                _issue(
-                    f"products.{product_type}.list_price_cents",
-                    "规则 2：挂牌价必须是整数（单位：分）",
-                )
-            )
-        elif list_price <= 0:
-            errors.append(
-                _issue(f"products.{product_type}.list_price_cents", "规则 2：挂牌价必须大于 0")
-            )
-
-        floor_price = _as_int(product.get("floor_price_cents"))
-        if floor_price is None:
-            errors.append(
-                _issue(f"products.{product_type}.floor_price_cents", "规则 2：底价必须是整数（单位：分）")
+                _issue(f"products.{index}.product_type",
+                       f"规则 1：产品类型 {item['product_type']} 重复")
             )
         else:
-            if floor_price < 0:
-                errors.append(
-                    _issue(f"products.{product_type}.floor_price_cents", "规则 2：底价不能为负数")
-                )
-            elif list_price is not None and floor_price > list_price:
-                errors.append(
-                    _issue(
-                        f"products.{product_type}.floor_price_cents",
-                        f"规则 2：底价（{floor_price}）不能高于挂牌价（{list_price}）",
-                    )
-                )
+            seen[item["product_type"]] = item
 
-        free_raw = product.get("free_days", 0)
-        max_free_raw = product.get("max_free_days", 0)
-        free_days = _as_int(free_raw) if free_raw is not None else 0
-        max_free_days = _as_int(max_free_raw) if max_free_raw is not None else 0
-        if free_days is None:
+    for kind in PRODUCT_TYPES:
+        product = seen.get(kind)
+        if product is None:
+            errors.append(_issue(f"products.{kind}.list_price_cents", f"规则 1：缺少 {kind} 的单价"))
+            continue
+
+        price = _as_int(product.get("list_price_cents"))
+        floor = _as_int(product.get("floor_price_cents"))
+        if price is None or price <= 0:
+            errors.append(_issue(f"products.{kind}.list_price_cents", "规则 2：挂牌价必须是大于 0 的整数"))
+        if floor is None or floor < 0:
+            errors.append(_issue(f"products.{kind}.floor_price_cents", "规则 2：底价必须是非负整数"))
+        elif price is not None and floor > price:
             errors.append(
-                _issue(f"products.{product_type}.free_days", "规则 6：免租天数必须是整数")
+                _issue(f"products.{kind}.floor_price_cents", f"规则 2：底价 {floor} 高于挂牌价 {price}")
             )
-        elif free_days < 0:
-            errors.append(_issue(f"products.{product_type}.free_days", "规则 6：免租天数不能为负数"))
-        if max_free_days is None:
+
+        free = 0 if product.get("free_days") is None else _as_int(product.get("free_days"))
+        cap = 0 if product.get("max_free_days") is None else _as_int(product.get("max_free_days"))
+        if free is None or free < 0:
+            errors.append(_issue(f"products.{kind}.free_days", "规则 6：免租天数必须是非负整数"))
+        if cap is None or cap < 0:
+            errors.append(_issue(f"products.{kind}.max_free_days", "规则 6：最大免租天数必须是非负整数"))
+        elif free is not None and cap < free:
             errors.append(
-                _issue(f"products.{product_type}.max_free_days", "规则 6：最大免租天数必须是整数")
-            )
-        elif max_free_days < 0:
-            errors.append(
-                _issue(f"products.{product_type}.max_free_days", "规则 6：最大免租天数不能为负数")
-            )
-        elif free_days is not None and max_free_days < free_days:
-            errors.append(
-                _issue(
-                    f"products.{product_type}.max_free_days",
-                    f"规则 6：最大免租天数（{max_free_days}）不能小于免租天数（{free_days}）",
-                )
+                _issue(f"products.{kind}.max_free_days", f"规则 6：最大免租天数 {cap} 小于免租天数 {free}")
             )
     return errors
 
@@ -201,37 +151,34 @@ def _validate_products(details: dict[str, Any]) -> list[dict[str, str]]:
 def _validate_bps_list(
     details: dict[str, Any], section: str, low: int, high: int, rule: str
 ) -> list[dict[str, str]]:
-    """Shared bps range check. `section` is a list of records that must carry `bps`."""
-    errors: list[dict[str, str]] = []
+    """Rule 3 for one section: every bps value must be an integer inside low..high."""
     raw = details.get(section, [])
     if raw is None:
         raw = []
     if not isinstance(raw, list):
         return [_issue(section, f"{rule}：{section} 必须是数组")]
+    errors: list[dict[str, str]] = []
     for index, entry in enumerate(raw):
         if not isinstance(entry, dict):
-            errors.append(_issue(f"{section}.{index}", f"{rule}：{section} 条目必须是对象"))
+            errors.append(_issue(f"{section}.{index}", f"{rule}：条目必须是对象"))
             continue
         bps = _as_int(entry.get("bps"))
         if bps is None:
             errors.append(_issue(f"{section}.{index}.bps", f"{rule}：bps 必须是整数"))
-            continue
-        if not low <= bps <= high:
-            errors.append(
-                _issue(f"{section}.{index}.bps", f"{rule}：bps 必须在 {low} 至 {high} 之间")
-            )
+        elif not low <= bps <= high:
+            errors.append(_issue(f"{section}.{index}.bps", f"{rule}：bps 必须在 {low} 至 {high} 之间"))
     return errors
 
 
 def _validate_term_discounts(details: dict[str, Any]) -> list[dict[str, str]]:
-    """Rule 3 (range) plus rule 4 (monotonic in min_term_months, not in array order)."""
+    """Rule 3 (range) plus rule 4: monotonic in min_term_months, whatever the array order."""
     errors = _validate_bps_list(details, "term_discounts", 0, MAX_BPS, "规则 3")
     raw = details.get("term_discounts", [])
     if not isinstance(raw, list):
         errors.append(_issue("term_discounts", "规则 4：term_discounts 必须是数组"))
         return errors
 
-    parsed: list[tuple[int, int, int]] = []
+    pairs: list[tuple[int, int, int]] = []
     for index, entry in enumerate(raw):
         if not isinstance(entry, dict):
             continue
@@ -239,46 +186,27 @@ def _validate_term_discounts(details: dict[str, Any]) -> list[dict[str, str]]:
         bps = _as_int(entry.get("bps"))
         if months is None or months <= 0:
             errors.append(
-                _issue(
-                    f"term_discounts.{index}.min_term_months",
-                    "规则 4：min_term_months 必须是正整数",
-                )
+                _issue(f"term_discounts.{index}.min_term_months", "规则 4：min_term_months 必须是正整数")
             )
-            continue
-        if bps is None:
-            continue
-        parsed.append((months, bps, index))
+        elif bps is not None:
+            pairs.append((months, bps, index))
 
-    parsed.sort()
-    # A sorted sequence is non-decreasing iff every adjacent pair is. Comparing pairs of the
-    # *sorted* list (not neighbours in the request array) is what makes rule 4 independent of
-    # the order the client sent; one violation is enough to reject the document.
-    ordered = sorted(parsed)
-    month_steps = [entry[0] for entry in ordered]
-    bps_steps = [entry[1] for entry in ordered]
-    for position in range(1, len(ordered)):
-        if month_steps[position] == month_steps[position - 1]:
+    pairs.sort()
+    for position in range(1, len(pairs)):
+        if pairs[position][0] == pairs[position - 1][0]:
             errors.append(
-                _issue(
-                    f"term_discounts.{ordered[position][2]}.min_term_months",
-                    f"规则 4：min_term_months={month_steps[position]} 重复",
-                )
+                _issue(f"term_discounts.{pairs[position][2]}.min_term_months",
+                       f"规则 4：min_term_months={pairs[position][0]} 重复")
             )
-    for position in range(1, len(ordered)):
-        if bps_steps[position] < bps_steps[position - 1]:
-            errors.append(
-                _issue(
-                    "term_discounts",
-                    "规则 4：租期折扣必须随 min_term_months 增大单调不减"
-                    f"（{month_steps[position - 1]} 个月 {bps_steps[position - 1]}bps → "
-                    f"{month_steps[position]} 个月 {bps_steps[position]}bps）",
-                )
-            )
+    for position in range(1, len(pairs)):
+        if pairs[position][1] < pairs[position - 1][1]:
+            errors.append(_issue("term_discounts", "规则 4：租期折扣必须随 min_term_months 增大单调不减"))
             break
     return errors
 
 
 def _validate_payment_adjustments(details: dict[str, Any]) -> list[dict[str, str]]:
+    """Rule 3 for payment cycles (-2000..2000) plus a non-empty, unique cycle name."""
     errors = _validate_bps_list(
         details, "payment_adjustments", -PAYMENT_BPS_BOUND, PAYMENT_BPS_BOUND, "规则 3"
     )
@@ -291,22 +219,16 @@ def _validate_payment_adjustments(details: dict[str, Any]) -> list[dict[str, str
             continue
         cycle = entry.get("cycle")
         if not isinstance(cycle, str) or not cycle.strip():
-            errors.append(
-                _issue(
-                    f"payment_adjustments.{index}.cycle",
-                    "规则 3：付款周期 cycle 必须是非空字符串（monthly/quarterly/annual）",
-                )
-            )
+            errors.append(_issue(f"payment_adjustments.{index}.cycle", "规则 3：付款周期必须是非空字符串"))
             continue
         if cycle in cycles:
-            errors.append(
-                _issue(f"payment_adjustments.{index}.cycle", f"规则 3：付款周期 {cycle} 重复")
-            )
+            errors.append(_issue(f"payment_adjustments.{index}.cycle", f"规则 3：付款周期 {cycle} 重复"))
         cycles.add(cycle)
     return errors
 
 
 def _validate_quantity_discounts(details: dict[str, Any]) -> list[dict[str, str]]:
+    """Rule 3 for quantity brackets (0..10000) plus a positive, unique min_units."""
     errors = _validate_bps_list(details, "quantity_discounts", 0, MAX_BPS, "规则 3")
     raw = details.get("quantity_discounts", [])
     if not isinstance(raw, list):
@@ -317,14 +239,10 @@ def _validate_quantity_discounts(details: dict[str, Any]) -> list[dict[str, str]
             continue
         units = _as_int(entry.get("min_units"))
         if units is None or units <= 0:
-            errors.append(
-                _issue(f"quantity_discounts.{index}.min_units", "规则 3：min_units 必须是正整数")
-            )
+            errors.append(_issue(f"quantity_discounts.{index}.min_units", "规则 3：min_units 必须是正整数"))
             continue
         if units in units_seen:
-            errors.append(
-                _issue(f"quantity_discounts.{index}.min_units", f"规则 3：min_units={units} 重复")
-            )
+            errors.append(_issue(f"quantity_discounts.{index}.min_units", f"规则 3：min_units={units} 重复"))
         units_seen.add(units)
     return errors
 
@@ -339,25 +257,22 @@ def validate(details: Any, effective_from: dt.date, today: dt.date) -> list[dict
         if isinstance(details.get(section), list) and len(details[section]) > MAX_LIST_ITEMS
     ]
     if oversized:
-        # Reject before walking a hostile number of entries; the body cap alone cannot stop
-        # a million tiny records from being slow to validate.
+        # Reject before walking a hostile number of entries: the body cap alone cannot stop a
+        # million tiny records from being slow to validate.
         return oversized
-    errors: list[dict[str, str]] = []
-    errors.extend(_validate_products(details))
-    errors.extend(_validate_term_discounts(details))
-    errors.extend(_validate_payment_adjustments(details))
-    errors.extend(_validate_quantity_discounts(details))
 
-    deposit = details.get("deposit_months", 0)
-    deposit_months = _as_int(deposit) if deposit is not None else 0
-    if deposit_months is None or deposit_months < 0:
+    errors: list[dict[str, str]] = []
+    errors.extend(_validate_products(details))              # 规则 1、2、6
+    errors.extend(_validate_term_discounts(details))         # 规则 3 的租期 bps、规则 4
+    errors.extend(_validate_payment_adjustments(details))    # 规则 3 的付款周期
+    errors.extend(_validate_quantity_discounts(details))     # 规则 3 的数量折扣
+
+    deposit = 0 if details.get("deposit_months") is None else _as_int(details.get("deposit_months"))
+    if deposit is None or deposit < 0:
         errors.append(_issue("deposit_months", "押金月数必须是非负整数"))
 
-    if effective_from < today:
-        errors.append(
-            _issue("effective_from", f"规则 5：生效日 {effective_from.isoformat()} 不能早于今天 "
-                   f"{today.isoformat()}")
-        )
+    if effective_from < today:                               # 规则 5
+        errors.append(_issue("effective_from", f"规则 5：生效日 {effective_from.isoformat()} 不能早于今天"))
     return errors
 
 

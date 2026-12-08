@@ -8,7 +8,7 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 }
 --- 新建草稿 v1 (201)
 {
-  "id": "4df13b30-c2dd-4d5a-b88b-12fd820a3bf3",
+  "id": "1a0231c3-2f84-47b7-afc0-07cb24df0a3e",
   "version_no": 1,
   "status": "draft"
 }
@@ -16,7 +16,7 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 {
   "status": "published",
   "published_by": "demo-lead",
-  "published_at": "2026-12-08T17:03:56.659495Z"
+  "published_at": "2026-12-08T18:38:32.253954Z"
 }
 --- 列表：v1 已归档、v2 生效
 [
@@ -37,7 +37,7 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
   "errors": [
     {
       "path": "products.workstation.floor_price_cents",
-      "message": "规则 2：底价（999999）不能高于挂牌价（200000）"
+      "message": "规则 2：底价 999999 高于挂牌价 200000"
     }
   ]
 }
@@ -45,13 +45,13 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 --- 版本对比 v1 → v2 (200)
 {
   "from": {
-    "id": "4df13b30-c2dd-4d5a-b88b-12fd820a3bf3",
+    "id": "1a0231c3-2f84-47b7-afc0-07cb24df0a3e",
     "version_no": 1,
     "status": "archived",
     "effective_from": "2026-12-12"
   },
   "to": {
-    "id": "7043e853-5f92-4aac-96d7-039c5220d2f9",
+    "id": "f168c75e-fcd6-4458-aa34-07925c40762b",
     "version_no": 2,
     "status": "published",
     "effective_from": "2026-12-29"
