@@ -58,8 +58,20 @@ def version():
     }
 
 
-def drop_meeting_room(version_row):
-    version_row["details"]["products"].pop(2)
+def rule1_every_product_type_is_required():
+    """Dropping any one of the four product types must report that type's missing price."""
+    problems = []
+    for index in range(4):
+        version_row = version()
+        product_type = version_row["details"]["products"][index]["product_type"]
+        version_row["details"]["products"].pop(index)
+        errors = validate(details=version_row["details"],
+                          effective_from=version_row["effective_from"],
+                          today=BUSINESS_DATE)
+        expected_path = "products." + product_type + ".list_price_cents"
+        if expected_path not in {error["path"] for error in errors}:
+            problems.append("rule 1: " + product_type + " was not reported")
+    return problems
 
 
 def floor_above_list(version_row):
@@ -98,7 +110,6 @@ def run_case(rule, expected_path, mutate, days_moved):
 
 
 CASES = [
-    ("rule 1 missing product type", "products.meeting_room.list_price_cents", drop_meeting_room, 0),
     ("rule 2 floor above list price", "products.workstation.floor_price_cents", floor_above_list, 0),
     ("rule 3 bps out of range", "term_discounts.1.bps", bps_out_of_range, 0),
     ("rule 4 discount not monotonic", "term_discounts", discount_not_monotonic, 0),
@@ -109,7 +120,7 @@ CASES = [
 
 
 def main():
-    failures = []
+    failures = rule1_every_product_type_is_required()
     for rule, expected_path, mutate, days_moved in CASES:
         failure = run_case(rule, expected_path, mutate, days_moved)
         if failure is not None:
@@ -122,7 +133,7 @@ def main():
         failures.append("untouched version: expected no errors, got " + str(errors))
     for failure in failures:
         print("FAIL " + failure)
-    total = len(CASES) + 1
+    total = len(CASES) + 2      # rule 1 (all four product types) + rules 2-6 + untouched version
     print(str(total - len(failures)) + "/" + str(total) + " checks passed")
     return 0 if not failures else 1
 

@@ -101,3 +101,9 @@ def test_sanitized_copy_rejects_too_much_nesting() -> None:
 def test_sanitized_copy_rejects_an_overlong_string() -> None:
     with pytest.raises(LimitExceeded):
         sanitized_copy({"note": "x" * (MAX_SCALAR_CHARS + 1)})
+
+
+def test_sanitized_copy_rejects_too_many_fields_in_one_object() -> None:
+    wide = {"field_" + str(index): 0 for index in range(MAX_LIST_ITEMS + 1)}
+    with pytest.raises(LimitExceeded):
+        sanitized_copy(wide)
