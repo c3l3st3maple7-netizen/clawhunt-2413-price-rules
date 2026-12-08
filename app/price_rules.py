@@ -236,22 +236,31 @@ def _validate_term_discounts(details: dict[str, Any]) -> list[dict[str, str]]:
         parsed.append((months, bps, index))
 
     parsed.sort()
-    for (month_a, bps_a, _), (month_b, bps_b, index_b) in zip(parsed, parsed[1:], strict=False):
-        if month_b == month_a:
+    # A sorted sequence is non-decreasing iff every adjacent pair is. Comparing pairs of the
+    # *sorted* list (not neighbours in the request array) is what makes rule 4 independent of
+    # the order the client sent; one violation is enough to reject the document.
+    ordered = sorted(parsed)
+    month_steps = [entry[0] for entry in ordered]
+    bps_steps = [entry[1] for entry in ordered]
+    for position in range(1, len(ordered)):
+        if month_steps[position] == month_steps[position - 1]:
             errors.append(
                 _issue(
-                    f"term_discounts.{index_b}.min_term_months",
-                    f"规则 4：min_term_months={month_b} 重复",
+                    f"term_discounts.{ordered[position][2]}.min_term_months",
+                    f"规则 4：min_term_months={month_steps[position]} 重复",
                 )
             )
-        elif bps_b < bps_a:
+    for position in range(1, len(ordered)):
+        if bps_steps[position] < bps_steps[position - 1]:
             errors.append(
                 _issue(
                     "term_discounts",
                     "规则 4：租期折扣必须随 min_term_months 增大单调不减"
-                    f"（{month_a} 个月 {bps_a}bps → {month_b} 个月 {bps_b}bps）",
+                    f"（{month_steps[position - 1]} 个月 {bps_steps[position - 1]}bps → "
+                    f"{month_steps[position]} 个月 {bps_steps[position]}bps）",
                 )
             )
+            break
     return errors
 
 

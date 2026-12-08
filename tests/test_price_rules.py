@@ -119,6 +119,30 @@ def test_rule4_is_evaluated_by_min_term_months_not_array_order(details: dict[str
     assert validate(details, TODAY, TODAY) == []
 
 
+def test_rule4_catches_a_violation_inside_a_long_sequence(details: dict[str, Any]) -> None:
+    """Six steps where only one pair breaks the trend must still be rejected."""
+    details["term_discounts"] = [
+        {"min_term_months": 6, "bps": 0},
+        {"min_term_months": 12, "bps": 500},
+        {"min_term_months": 18, "bps": 400},
+        {"min_term_months": 24, "bps": 600},
+        {"min_term_months": 36, "bps": 900},
+    ]
+    errors = validate(details, TODAY, TODAY)
+    assert any(e["path"] == "term_discounts" and "规则 4" in e["message"] for e in errors)
+
+
+def test_rule4_accepts_a_long_monotonic_sequence(details: dict[str, Any]) -> None:
+    details["term_discounts"] = [
+        {"min_term_months": 6, "bps": 0},
+        {"min_term_months": 12, "bps": 100},
+        {"min_term_months": 18, "bps": 200},
+        {"min_term_months": 24, "bps": 600},
+        {"min_term_months": 36, "bps": 900},
+    ]
+    assert validate(details, TODAY, TODAY) == []
+
+
 def test_rule4_duplicate_min_term_months_is_rejected(details: dict[str, Any]) -> None:
     details["term_discounts"].append({"min_term_months": 24, "bps": 700})
     errors = validate(details, TODAY, TODAY)
