@@ -1,0 +1,181 @@
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+--- 新建草稿 v1 (201)
+{
+  "id": "f3d0cfa7-74dc-458c-bfc3-985e06f5c3b0",
+  "version_no": 1,
+  "status": "draft"
+}
+--- 发布 v1 (200)
+{
+  "status": "published",
+  "published_by": "demo-lead",
+  "published_at": "2026-12-08T13:26:48.281318Z"
+}
+--- 列表：v1 已归档、v2 生效
+[
+  {
+    "version_no": 2,
+    "status": "published",
+    "effective_from": "2026-12-28"
+  },
+  {
+    "version_no": 1,
+    "status": "archived",
+    "effective_from": "2026-12-11"
+  }
+]
+--- 发布前校验：底价高于挂牌价 (422)
+{
+  "detail": "价格规则校验失败，请逐条修正后重新发布",
+  "errors": [
+    {
+      "path": "products.workstation.floor_price_cents",
+      "message": "规则 2：底价（999999）不能高于挂牌价（200000）"
+    }
+  ]
+}
+--- 删除草稿: 204; 列表 total: 2
+--- 版本对比 v1 → v2 (200)
+{
+  "from": {
+    "id": "f3d0cfa7-74dc-458c-bfc3-985e06f5c3b0",
+    "version_no": 1,
+    "status": "archived",
+    "effective_from": "2026-12-11"
+  },
+  "to": {
+    "id": "2aeb32c2-23de-4361-8f31-93abcca62b15",
+    "version_no": 2,
+    "status": "published",
+    "effective_from": "2026-12-28"
+  },
+  "products": [
+    {
+      "product_type": "private_office",
+      "change": "modified",
+      "old_list_price_cents": 2000000,
+      "new_list_price_cents": 2000000,
+      "old_floor_price_cents": 1800000,
+      "new_floor_price_cents": 1700000,
+      "old_free_days": 7,
+      "new_free_days": 7,
+      "old_max_free_days": 14,
+      "new_max_free_days": 14
+    },
+    {
+      "product_type": "workstation",
+      "change": "modified",
+      "old_list_price_cents": 200000,
+      "new_list_price_cents": 210000,
+      "old_floor_price_cents": 180000,
+      "new_floor_price_cents": 180000,
+      "old_free_days": 0,
+      "new_free_days": 0,
+      "old_max_free_days": 7,
+      "new_max_free_days": 7
+    }
+  ],
+  "effective_from": {
+    "changed": true,
+    "old": "2026-12-11",
+    "new": "2026-12-28"
+  },
+  "term_discounts": {
+    "changed": false,
+    "old": [
+      {
+        "bps": 0,
+        "min_term_months": 12
+      },
+      {
+        "bps": 500,
+        "min_term_months": 24
+      },
+      {
+        "bps": 1000,
+        "min_term_months": 36
+      }
+    ],
+    "new": [
+      {
+        "bps": 0,
+        "min_term_months": 12
+      },
+      {
+        "bps": 500,
+        "min_term_months": 24
+      },
+      {
+        "bps": 1000,
+        "min_term_months": 36
+      }
+    ]
+  },
+  "payment_adjustments": {
+    "changed": false,
+    "old": [
+      {
+        "bps": 0,
+        "cycle": "monthly"
+      },
+      {
+        "bps": -200,
+        "cycle": "quarterly"
+      },
+      {
+        "bps": -500,
+        "cycle": "annual"
+      }
+    ],
+    "new": [
+      {
+        "bps": 0,
+        "cycle": "monthly"
+      },
+      {
+        "bps": -200,
+        "cycle": "quarterly"
+      },
+      {
+        "bps": -500,
+        "cycle": "annual"
+      }
+    ]
+  },
+  "quantity_discounts": {
+    "changed": false,
+    "old": [
+      {
+        "bps": 200,
+        "min_units": 10
+      },
+      {
+        "bps": 500,
+        "min_units": 30
+      }
+    ],
+    "new": [
+      {
+        "bps": 200,
+        "min_units": 10
+      },
+      {
+        "bps": 500,
+        "min_units": 30
+      }
+    ]
+  },
+  "deposit_months": {
+    "changed": true,
+    "old": 2,
+    "new": 3
+  },
+  "note": {
+    "changed": true,
+    "old": "2027 年度基准价",
+    "new": "工位涨价 5%"
+  },
+  "term_discounts_changed": false,
+  "payment_adjustments_changed": false
+}

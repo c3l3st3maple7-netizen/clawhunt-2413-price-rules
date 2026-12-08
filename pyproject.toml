@@ -1,0 +1,31 @@
+[project]
+name = "poc-2413-price-rules"
+version = "1.0.0"
+description = "会员空间平台 · 价格规则表的维护、发布校验与版本对比接口 (S3-SALES-030)"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+exclude = ["docs", "tools", ".pgdata", ".venv", "migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/api.py" = ["B008"]
+"tests/conftest.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_ignores = true
+check_untyped_defs = true
+no_implicit_optional = true
+ignore_missing_imports = true
+exclude = ["migrations/versions"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:warnings"
+filterwarnings = ["ignore::DeprecationWarning"]

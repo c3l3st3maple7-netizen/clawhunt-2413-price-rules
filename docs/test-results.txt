@@ -1,0 +1,142 @@
+# 实测记录 — S3-SALES-030 (#2413)
+# 环境: Python 3.12.16 / PostgreSQL 16.4 (x86_64-pc-linux-gnu) / Linux container
+# 时间: 2026-12-08 (Asia/Shanghai)
+# 命令: sh scripts/test.sh （PG16 起停 → ruff → mypy → alembic up/down/up → pytest）
+# 运行结束后残留 postgres 进程: 0
+
+=== ruff ===
+All checks passed!
+=== mypy ===
+Success: no issues found in 14 source files
+=== alembic up/down/up + check ===
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_price_rule_sets, price rule sets: versioned JSONB table (ticket S3-SALES-030)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0001_price_rule_sets -> , price rule sets: versioned JSONB table (ticket S3-SALES-030)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_price_rule_sets, price rule sets: versioned JSONB table (ticket S3-SALES-030)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+No new upgrade operations detected.
+=== pytest ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+cachedir: .pytest_cache
+hypothesis profile 'default'
+rootdir: /workspace/bounty-work/poc-2413
+configfile: pyproject.toml
+testpaths: tests
+plugins: asyncio-1.5.0, hypothesis-6.170.28, anyio-4.16.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 99 items
+
+tests/test_adversarial.py::test_publishing_one_tenant_does_not_archive_another_tenant PASSED [  1%]
+tests/test_adversarial.py::test_second_tenant_can_create_version_one_on_the_same_site PASSED [  2%]
+tests/test_adversarial.py::test_non_numeric_price_is_a_field_error_not_a_crash PASSED [  3%]
+tests/test_adversarial.py::test_integral_float_prices_are_accepted_like_javascript_sends_them PASSED [  4%]
+tests/test_adversarial.py::test_fractional_price_is_still_a_field_error PASSED [  5%]
+tests/test_adversarial.py::test_malformed_documents_raise_422_instead_of_500[payload0] PASSED [  6%]
+tests/test_adversarial.py::test_malformed_documents_raise_422_instead_of_500[payload1] PASSED [  7%]
+tests/test_adversarial.py::test_malformed_documents_raise_422_instead_of_500[payload2] PASSED [  8%]
+tests/test_adversarial.py::test_malformed_documents_raise_422_instead_of_500[payload3] PASSED [  9%]
+tests/test_adversarial.py::test_malformed_documents_raise_422_instead_of_500[payload4] PASSED [ 10%]
+tests/test_adversarial.py::test_malformed_documents_raise_422_instead_of_500[payload5] PASSED [ 11%]
+tests/test_adversarial.py::test_deleted_draft_cannot_be_updated_or_published PASSED [ 12%]
+tests/test_adversarial.py::test_deleted_version_still_reserves_its_number PASSED [ 13%]
+tests/test_adversarial.py::test_diff_across_tenants_is_not_found PASSED  [ 14%]
+tests/test_adversarial.py::test_publish_twice_is_a_conflict PASSED       [ 15%]
+tests/test_adversarial.py::test_copy_from_is_a_deep_copy PASSED          [ 16%]
+tests/test_adversarial.py::test_concurrent_publish_of_one_draft_runs_once PASSED [ 17%]
+tests/test_adversarial.py::test_concurrent_drafts_get_distinct_versions PASSED [ 18%]
+tests/test_adversarial.py::test_publish_checks_effective_date_against_the_business_timezone PASSED [ 19%]
+tests/test_adversarial.py::test_validation_reports_paths_for_every_broken_product PASSED [ 20%]
+tests/test_adversarial.py::test_validation_does_not_depend_on_the_list_endpoint_date PASSED [ 21%]
+tests/test_api.py::test_list_is_empty_initially PASSED                   [ 22%]
+tests/test_api.py::test_create_returns_draft_version_one PASSED          [ 23%]
+tests/test_api.py::test_create_requires_a_write_role PASSED              [ 24%]
+tests/test_api.py::test_missing_identity_is_401 PASSED                   [ 25%]
+tests/test_api.py::test_unknown_role_is_403 PASSED                       [ 26%]
+tests/test_api.py::test_get_detail_returns_every_field PASSED            [ 27%]
+tests/test_api.py::test_unknown_id_is_404 PASSED                         [ 28%]
+tests/test_api.py::test_malformed_uuid_is_422_with_a_path PASSED         [ 29%]
+tests/test_api.py::test_put_replaces_the_whole_document PASSED           [ 30%]
+tests/test_api.py::test_put_on_published_is_409[site_lead] PASSED        [ 31%]
+tests/test_api.py::test_put_on_published_is_409[sys_admin] PASSED        [ 32%]
+tests/test_api.py::test_put_on_published_as_a_read_only_role_is_403 PASSED [ 33%]
+tests/test_api.py::test_publish_returns_the_published_version PASSED     [ 34%]
+tests/test_api.py::test_publish_archives_the_previous_published_version PASSED [ 35%]
+tests/test_api.py::test_publish_of_archived_version_is_409 PASSED        [ 36%]
+tests/test_api.py::test_delete_draft_is_204_and_hidden_everywhere PASSED [ 37%]
+tests/test_api.py::test_delete_published_is_409 PASSED                   [ 38%]
+tests/test_api.py::test_publish_without_a_full_document_is_422_and_stays_draft PASSED [ 39%]
+tests/test_api.py::test_each_publish_rule_has_a_failing_http_case[rule1_missing_product_type] PASSED [ 40%]
+tests/test_api.py::test_each_publish_rule_has_a_failing_http_case[rule2_floor_above_list] PASSED [ 41%]
+tests/test_api.py::test_each_publish_rule_has_a_failing_http_case[rule3_bps_out_of_range] PASSED [ 42%]
+tests/test_api.py::test_each_publish_rule_has_a_failing_http_case[rule4_term_discount_monotonic] PASSED [ 43%]
+tests/test_api.py::test_each_publish_rule_has_a_failing_http_case[rule6_max_free_days_below_free_days] PASSED [ 44%]
+tests/test_api.py::test_rule5_publish_with_past_effective_date_is_422 PASSED [ 45%]
+tests/test_api.py::test_422_lists_every_problem_at_once PASSED           [ 46%]
+tests/test_api.py::test_diff_lists_changed_products_with_old_and_new_values PASSED [ 47%]
+tests/test_api.py::test_diff_unknown_version_is_404 PASSED               [ 48%]
+tests/test_api.py::test_diff_is_not_swallowed_by_the_id_route PASSED     [ 49%]
+tests/test_api.py::test_create_from_copy_from PASSED                     [ 50%]
+tests/test_api.py::test_create_from_another_tenant_copy_is_404 PASSED    [ 51%]
+tests/test_api.py::test_create_without_details_or_copy_from_is_422 PASSED [ 52%]
+tests/test_api.py::test_detail_from_another_organisation_is_404 PASSED   [ 53%]
+tests/test_api.py::test_site_scope_header_blocks_other_sites PASSED      [ 54%]
+tests/test_api.py::test_list_filters_by_status_and_paginates PASSED      [ 55%]
+tests/test_api.py::test_list_rejects_an_unknown_status_filter PASSED     [ 56%]
+tests/test_api.py::test_current_before_any_publish_is_404 PASSED         [ 57%]
+tests/test_api.py::test_openapi_documents_every_endpoint PASSED          [ 58%]
+tests/test_api.py::test_healthz_does_not_touch_the_database PASSED       [ 59%]
+tests/test_migrations.py::test_single_alembic_head PASSED                [ 60%]
+tests/test_migrations.py::test_models_match_the_migrated_schema PASSED   [ 61%]
+tests/test_migrations.py::test_table_columns_follow_the_platform_conventions PASSED [ 62%]
+tests/test_migrations.py::test_version_uniqueness_is_per_tenant PASSED   [ 63%]
+tests/test_migrations.py::test_live_version_index_is_partial PASSED      [ 64%]
+tests/test_migrations.py::test_upgrade_downgrade_upgrade_round_trip PASSED [ 65%]
+tests/test_price_rules.py::test_valid_document_has_no_errors PASSED      [ 66%]
+tests/test_price_rules.py::test_rule1_missing_product_type PASSED        [ 67%]
+tests/test_price_rules.py::test_rule1_duplicate_product_type_is_rejected PASSED [ 68%]
+tests/test_price_rules.py::test_rule1_unknown_product_type_is_rejected PASSED [ 69%]
+tests/test_price_rules.py::test_rule2_floor_above_list PASSED            [ 70%]
+tests/test_price_rules.py::test_rule2_zero_list_price PASSED             [ 71%]
+tests/test_price_rules.py::test_rule2_negative_floor_price_is_rejected PASSED [ 72%]
+tests/test_price_rules.py::test_rule3_bps_out_of_range PASSED            [ 73%]
+tests/test_price_rules.py::test_rule3_quantity_discount_bps_out_of_range PASSED [ 74%]
+tests/test_price_rules.py::test_rule4_term_discount_monotonic PASSED     [ 75%]
+tests/test_price_rules.py::test_rule4_is_evaluated_by_min_term_months_not_array_order PASSED [ 76%]
+tests/test_price_rules.py::test_rule4_duplicate_min_term_months_is_rejected PASSED [ 77%]
+tests/test_price_rules.py::test_rule5_effective_from_in_the_past PASSED  [ 78%]
+tests/test_price_rules.py::test_rule5_effective_from_today_is_allowed PASSED [ 79%]
+tests/test_price_rules.py::test_rule6_max_free_days_below_free_days PASSED [ 80%]
+tests/test_price_rules.py::test_all_six_rules_are_reported_in_one_response PASSED [ 81%]
+tests/test_price_rules.py::test_publish_archives_previous_version PASSED [ 82%]
+tests/test_price_rules.py::test_put_on_published_returns_conflict PASSED [ 83%]
+tests/test_price_rules.py::test_put_on_archived_is_also_refused PASSED   [ 84%]
+tests/test_price_rules.py::test_publish_with_errors_lists_every_path PASSED [ 85%]
+tests/test_price_rules.py::test_diff_reports_changed_unit_prices PASSED  [ 86%]
+tests/test_price_rules.py::test_diff_reports_floor_price_changes PASSED  [ 87%]
+tests/test_price_rules.py::test_diff_reports_added_and_removed_products PASSED [ 88%]
+tests/test_price_rules.py::test_diff_surfaces_section_details PASSED     [ 89%]
+tests/test_price_rules.py::test_delete_published_is_refused PASSED       [ 90%]
+tests/test_price_rules.py::test_delete_draft_soft_deletes_and_hides_the_row PASSED [ 91%]
+tests/test_price_rules.py::test_read_only_role_cannot_write PASSED       [ 92%]
+tests/test_price_rules.py::test_copy_from_duplicates_the_document PASSED [ 93%]
+tests/test_price_rules.py::test_copy_from_another_tenant_is_not_found PASSED [ 94%]
+tests/test_price_rules.py::test_version_numbers_are_per_tenant PASSED    [ 95%]
+tests/test_price_rules.py::test_create_without_details_or_source_is_invalid PASSED [ 96%]
+tests/test_price_rules.py::test_unknown_id_is_not_found PASSED           [ 97%]
+tests/test_price_rules.py::test_draft_can_hold_an_incomplete_document_until_publish PASSED [ 98%]
+tests/test_price_rules.py::test_valid_document_in_details_fixture_is_the_documented_shape PASSED [100%]
+
+============================= 99 passed in 50.47s ==============================
