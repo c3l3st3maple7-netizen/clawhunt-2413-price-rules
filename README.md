@@ -13,7 +13,8 @@
 
 ```
 app/
-  api.py            # 路由、S2-IAM 桩、状态码映射
+  api.py            # 路由、身份依赖、状态码映射
+  iam.py            # 网关签名身份（HMAC）+ 本地 stub 模式与生产护栏
   main.py           # 应用工厂、异常处理器（422/409/403/404 统一响应体）
   models.py         # sales_price_rule_sets（UUID / org / site / 审计列 / 软删除）
   price_rules.py    # 6 条发布校验、状态迁移、版本号分配、版本对比
@@ -21,7 +22,7 @@ app/
   config.py         # 只从环境变量读配置（DATABASE_URL / APP_TIMEZONE）
   db.py             # engine / session 工厂
 migrations/versions/0001_price_rule_sets.py   # 唯一的 schema 来源（含 downgrade）
-tests/              # test_api.py(38) · test_price_rules.py(34) · test_adversarial.py(21) · test_migrations.py(6)
+tests/              # test_api.py(38) · test_price_rules.py(34) · test_adversarial.py(21) · test_iam.py(13) · test_migrations.py(6)
 scripts/            # test.sh（本地闸门）· demo.py · export_openapi.py · pg_start/pg_stop · reset_schema
 docs/               # openapi.json · qa-review.md · demo-output.txt · test-results.txt
 .github/workflows/ci.yml
@@ -34,11 +35,12 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 
 export DATABASE_URL='postgresql+psycopg://<user>:<password>@<host>:5432/<db>'
+export IAM_SHARED_SECRET='<与身份网关共享的 32+ 字符密钥>'
 export APP_TIMEZONE=Asia/Shanghai          # 可选，默认即 Asia/Shanghai
 python -m alembic upgrade head             # schema 只由 Alembic 管理，不使用 create_all
 
 uvicorn app.main:app --port 8000           # /docs 为交互式 API 文档
-python -m pytest -v                        # 99 passed（需要真实 PostgreSQL 16）
+python -m pytest -v                        # 112 passed（需要真实 PostgreSQL 16）
 python -m scripts.demo                     # 端到端演示：草稿→发布→新版本→422→对比（输出见 docs/demo-output.txt）
 python -m scripts.export_openapi           # 重新生成 docs/openapi.json
 ```
@@ -46,14 +48,14 @@ python -m scripts.export_openapi           # 重新生成 docs/openapi.json
 本地一条命令的质检闸门（自带一次性 PostgreSQL 16.4 集群，跑完即停，见 §11）：
 
 ```sh
-sh scripts/test.sh     # ruff → mypy → alembic up/down/up → pytest 99 passed
+sh scripts/test.sh     # ruff → mypy → alembic up/down/up → pytest 112 passed
 ```
 
 CI 使用 GitHub Actions 的 `postgres:16` 服务容器，步骤与本闸门一致，见 `.github/workflows/ci.yml`。
 
 ## 3. 接口
 
-所有路径前缀 `/api/sales/price-rule-sets`。身份从请求头读取（S2-IAM 桩，见 §4）。
+所有路径前缀 `/api/sales/price-rule-sets`。身份由网关签名（§4），文档默认要求 `X-Principal` + `X-IAM-Signature`。
 
 | 方法 | 路径 | 说明 | 角色 | 成功 | 失败 |
 | --- | --- | --- | --- | --- | --- |
@@ -108,19 +110,34 @@ CI 使用 GitHub Actions 的 `postgres:16` 服务容器，步骤与本闸门一�
 `products` 只列出发生变化的类型：`change` 为 `modified` / `added` / `removed`，
 并同时给出挂牌价、底价、免租天数、最大免租天数的新旧值（`null` 表示该版本没有此产品）。
 
-## 4. 身份与数据范围（S2-IAM 桩）
+## 4. 身份与数据范围（S2-IAM 替身：网关签名）
 
-| 请求头 | 必填 | 含义 |
+默认 `AUTH_MODE=hmac`：服务**不信任**客户端自报的角色。每个请求必须携带由身份网关签发的：
+
+```
+X-Principal:     base64url(JSON)  {"org_id":"org-1","role":"site_lead","user":"u-1",
+                                   "site_id":"site-1","iat":1765000000,"exp":1765000300}
+X-IAM-Signature: hex(HMAC-SHA256(IAM_SHARED_SECRET, X-Principal))
+```
+
+- 签名用 `hmac.compare_digest` 校验；`exp` 必填，过期或有效期超过 1 小时拒绝；`role` 必须是下面四种之一。
+- 校验失败 **401**，未知角色 **403**。hmac 模式下 `X-Role`/`X-Org-Id` **被完全忽略**，
+  所以客户端把 `X-Role` 写成 `sys_admin` 也进不来（`test_plain_role_headers_are_ignored_in_hmac_mode`）；
+  换掉已签名负载即验签失败（`test_tampered_payload_is_401`）。
+- 数据范围：`org_id` 锁定组织，`site_id`（可选）锁定站点；跨组织/跨站点一律 404，不泄露存在性。
+- `AUTH_MODE=stub` 仅用于本地开发与测试（直接读 `X-Role`/`X-Org-Id`/`X-User`/`X-Site-Id`）：
+  当 `APP_ENV=production` 时进程**拒绝启动**（`test_stub_mode_is_refused_in_production`），
+  避免把可伪造的明文角色带上生产。hmac 模式缺 `IAM_SHARED_SECRET` 同样拒绝启动
+  （`test_hmac_mode_without_a_secret_does_not_start`）。
+- 接 S2-IAM 时：网关继续签发这个头即可；或把 `app/api.py::get_principal` 换成 IAM SDK 校验，
+  路由与全部业务规则不变。
+
+| 角色 | 读 | 写（新建/替换/发布/删除） |
 | --- | --- | --- |
-| `X-Role` | 是 | `sales_rep`（招商顾问）/ `sales_supervisor`（主管）/ `site_lead`（会所负责人）/ `sys_admin` |
-| `X-Org-Id` | 是 | 组织；所有查询、写入、对比都限定在该组织内 |
-| `X-User` | 否 | 写入 `created_by` / `updated_by` / `published_by`，缺省 `unknown` |
-| `X-Site-Id` | 否 | 数据范围：给定时只能访问该站点，其它站点一律 404 |
-
-- 缺 `X-Role` 或 `X-Org-Id` → **401**；角色不在四种之内 → **403**；只读角色调用写接口 → **403**。
-- 跨组织或跨站点访问详情、发布、删除、对比 → **404**（不泄露对方是否存在的枚举信息）。
-- 接 S2-IAM 时只需替换 `app/api.py::get_principal` 依赖：把请求头换成 IAM 中间件注入的 principal，
-  并把 `org_id`/`role`/`site_id` 的取值改为来自令牌。
+| `sales_rep`（招商顾问） | ✅ | ❌ 403 |
+| `sales_supervisor`（主管） | ✅ | ❌ 403 |
+| `site_lead`（会所负责人） | ✅ | ✅ |
+| `sys_admin` | ✅ | ✅ |
 
 ## 5. 发布校验（6 条，规则编号与错误信息一致）
 
@@ -201,6 +218,8 @@ draft ──publish(校验通过)──> published ──(发布新版本)──
 - 仓库内全部为虚构数据（工位/独立办公室/会议室/活动空间、org-1、site-1），**不含客户名称、真实企业或个人信息**。
 - 不含任何密钥、令牌、连接串口令；测试口令只出现在本地一次性集群脚本的默认值里，CI 用服务容器自带的临时口令。
 - 不引入任何向境外发送数据的第三方 SDK；依赖只有 FastAPI / SQLAlchemy / Alembic / psycopg / Pydantic 与测试工具。
+- 身份不可伪造：默认只接受网关 HMAC 签名的 `X-Principal`（含 `exp`），明文角色头被忽略；
+  stub 模式在 `APP_ENV=production` 下拒绝启动（§4）。
 - 错误响应不回显 SQL、堆栈或内部路径；越权统一 404，避免枚举。
 - 该接口只处理价格配置，不存个人信息；日志关掉 SQL echo。
 - **统一技术约定落地**：业务表含 `id/org_id/site_id/created_at/created_by/updated_at/deleted_at`；
@@ -215,7 +234,7 @@ draft ──publish(校验通过)──> published ──(发布新版本)──
   → ruff check（app tests scripts）
   → mypy（app tests）
   → 重建 public schema → alembic upgrade head → downgrade base → upgrade head
-  → pytest（99 passed）
+  → pytest（112 passed）
   → 退出时 pg_ctl stop；实测残留 postgres 进程 0 个
 ```
 
@@ -225,7 +244,7 @@ draft ──publish(校验通过)──> published ──(发布新版本)──
 postgres: PostgreSQL 16.4 on x86_64-pc-linux-gnu ...
 All checks passed!
 Success: no issues found in 14 source files
-99 passed in 50.47s
+112 passed in 54.56s
 ```
 
 GitHub Actions（`.github/workflows/ci.yml`，`postgres:16` 服务容器）：依赖安装 → PostgreSQL 版本打印 →
@@ -233,17 +252,18 @@ ruff → mypy → `alembic upgrade head` / `downgrade base` / `upgrade head` →
 
 ## 12. 已知限制与对接点
 
-- **S2-IAM**：角色与数据范围目前来自请求头桩（§4）；接入 IAM 后替换 `get_principal` 即可，路由与校验逻辑不变。
+- **S2-IAM**：角色与数据范围来自网关签名的身份头（§4），签名密钥由 `IAM_SHARED_SECRET` 注入；
+  接入 IAM 后网关继续签发，或替换 `get_principal` 为 IAM SDK 校验，路由与校验逻辑不变。
 - **报价引用**：本单没有 `quotes` 表，`published`/`archived` 版本的删除一律 409；历史报价真正引用后，
   可在删除处加上 `EXISTS (SELECT 1 FROM quotes …)` 的细粒度校验（当前行为已满足「已发布版本不允许删除」）。
 - **审批流**：发布没有二次审批，按工单「校验通过即发布」；如需审批，在 `publish()` 前插入审批状态即可。
 - **数量折扣 / 押金月数**：本单只做维护与校验，不参与报价计算（属于其它工单）。
-- **多站点**：`site_id` 由调用方给出，`X-Site-Id` 只是数据范围约束；站点主数据由 S2 提供。
+- **多站点**：`site_id` 由调用方给出，身份里的 `site_id` 只是数据范围约束；站点主数据由 S2 提供。
 - **i18n**：错误信息为中文（工单要求），`path` 为英文点号路径，前端可直接映射到表单字段。
-- **审计**：只记录操作者字符串（`X-User`），不落 IP/UA；如需完整审计，接入平台统一的审计中间件。
+- **审计**：只记录操作者字符串（身份里的 `user`），不落 IP/UA；如需完整审计，接入平台统一的审计中间件。
 
 ## 13. 第三方蓝队加固记录
 
-`docs/qa-review.md` 记录了 2 轮共 23 项对抗性发现的复现步骤与修复（跨租户归档、`int()` 500、
+`docs/qa-review.md` 记录了 3 轮共 24 项对抗性发现的复现步骤与修复（跨租户归档、`int()` 500、
 规则 4 用数组顺序而非月数、并发双发、软删除后可改、并发建草稿唯一键冲突、diff 漏底价/免租、
 HTTP 层缺失导致 409/422 无法验收等），对应回归测试在 `tests/test_adversarial.py`（21 个用例）。

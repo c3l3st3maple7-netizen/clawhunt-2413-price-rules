@@ -1,8 +1,12 @@
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+--- 未签名身份被拒，X-Role 不被信任 (401)
+{
+  "detail": "缺少身份：需要网关签发的 X-Principal 与 X-IAM-Signature"
+}
 --- 新建草稿 v1 (201)
 {
-  "id": "f3d0cfa7-74dc-458c-bfc3-985e06f5c3b0",
+  "id": "42871244-2274-4820-9276-9a4a9b4bac42",
   "version_no": 1,
   "status": "draft"
 }
@@ -10,7 +14,7 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 {
   "status": "published",
   "published_by": "demo-lead",
-  "published_at": "2026-12-08T13:26:48.281318Z"
+  "published_at": "2026-12-08T13:42:10.130822Z"
 }
 --- 列表：v1 已归档、v2 生效
 [
@@ -39,13 +43,13 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 --- 版本对比 v1 → v2 (200)
 {
   "from": {
-    "id": "f3d0cfa7-74dc-458c-bfc3-985e06f5c3b0",
+    "id": "42871244-2274-4820-9276-9a4a9b4bac42",
     "version_no": 1,
     "status": "archived",
     "effective_from": "2026-12-11"
   },
   "to": {
-    "id": "2aeb32c2-23de-4361-8f31-93abcca62b15",
+    "id": "e491084b-f1d5-4828-8800-4cad58c635bd",
     "version_no": 2,
     "status": "published",
     "effective_from": "2026-12-28"

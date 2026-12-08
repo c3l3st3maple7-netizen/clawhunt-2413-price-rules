@@ -21,6 +21,9 @@ os.environ.setdefault(
     "DATABASE_URL", "postgresql+psycopg://postgres:poc_local_pw@127.0.0.1:55533/qa"
 )
 os.environ.setdefault("APP_TIMEZONE", "Asia/Shanghai")
+os.environ.setdefault("IAM_SHARED_SECRET", "test-secret-0123456789")
+
+IAM_SECRET = os.environ["IAM_SHARED_SECRET"]
 
 from app.main import create_app  # noqa: E402
 
@@ -93,9 +96,31 @@ def session(engine: Engine) -> Iterator[Session]:
 
 @pytest.fixture()
 def client(engine: Engine) -> Iterator[TestClient]:
-    application = create_app(os.environ["DATABASE_URL"])
+    """Plain-header mode: local development / the bulk of the API tests."""
+    application = create_app(os.environ["DATABASE_URL"], auth_mode="stub")
     with TestClient(application) as test_client:
         yield test_client
+
+
+@pytest.fixture()
+def secure_client(engine: Engine) -> Iterator[TestClient]:
+    """Default (production) mode: only gateway-signed principals are accepted."""
+    application = create_app(os.environ["DATABASE_URL"], auth_mode="hmac")
+    with TestClient(application) as test_client:
+        yield test_client
+
+
+def signed_headers(claims: dict[str, Any] | None = None) -> dict[str, str]:
+    import time
+
+    from app.iam import sign_principal
+
+    payload, signature = sign_principal(
+        claims or {"org_id": "org-1", "role": "site_lead", "user": "lead-1",
+                  "exp": int(time.time()) + 300},
+        IAM_SECRET,
+    )
+    return {"X-Principal": payload, "X-IAM-Signature": signature}
 
 
 @pytest.fixture()

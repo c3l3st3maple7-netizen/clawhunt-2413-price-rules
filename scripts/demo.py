@@ -10,6 +10,7 @@ import copy
 import datetime as dt
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +19,26 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 
 from app.config import app_timezone
+from app.iam import sign_principal
 from app.main import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "/api/sales/price-rule-sets"
-HEADERS = {"X-Role": "site_lead", "X-User": "demo-lead", "X-Org-Id": "org-demo"}
-READ = {"X-Role": "sales_rep", "X-User": "demo-rep", "X-Org-Id": "org-demo"}
+os.environ.setdefault("IAM_SHARED_SECRET", "demo-only-secret-change-me")
+IAM_SECRET = os.environ["IAM_SHARED_SECRET"]
+
+
+def _headers(role: str, user: str, site_id: str | None = None) -> dict[str, str]:
+    claims: dict[str, Any] = {"org_id": "org-demo", "role": role, "user": user,
+                             "exp": int(time.time()) + 900}
+    if site_id:
+        claims["site_id"] = site_id
+    payload, signature = sign_principal(claims, IAM_SECRET)
+    return {"X-Principal": payload, "X-IAM-Signature": signature}
+
+
+HEADERS = _headers("site_lead", "demo-lead")
+READ = _headers("sales_rep", "demo-rep")
 
 DETAILS: dict[str, Any] = {
     "products": [
@@ -66,6 +81,9 @@ def main() -> None:
     today = dt.datetime.now(app_timezone()).date()
     application = create_app(url)
     with TestClient(application) as client:
+        spoof = client.get(BASE, headers={"X-Role": "sys_admin", "X-Org-Id": "org-demo"})
+        show(f"未签名身份被拒，X-Role 不被信任 ({spoof.status_code})", spoof.json())
+
         v1_response = client.post(
             BASE,
             json={"site_id": "site-1", "effective_from": str(today + dt.timedelta(days=3)),

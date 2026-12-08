@@ -15,6 +15,7 @@ from app.api import router
 from app.config import app_timezone
 from app.config import database_url as env_database_url
 from app.db import make_engine, make_session_factory
+from app.iam import AuthError, resolve_auth_config
 from app.price_rules import Conflict, Forbidden, Invalid, NotFound
 
 OPENAPI_TAGS = [
@@ -89,9 +90,19 @@ async def request_validation_handler(_: Request, exc: Exception) -> JSONResponse
     return JSONResponse(status_code=422, content={"detail": "请求参数校验失败", "errors": errors})
 
 
-def create_app(database_url: str | None = None) -> FastAPI:
+async def auth_handler(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, AuthError)
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+def create_app(database_url: str | None = None, auth_mode: str | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        # Identity is resolved before serving: a misconfigured auth mode (stub in
+        # production, missing HMAC secret) must stop the process, not degrade silently.
+        mode, secret = resolve_auth_config(application.state.auth_mode_override)
+        application.state.auth_mode = mode
+        application.state.iam_secret = secret
         url = application.state.database_url or env_database_url()
         engine = make_engine(url)
         application.state.engine = engine
@@ -106,7 +117,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
         description=(
             "价格规则集（draft/published/archived）的维护接口：列表、详情、新建（可复制版本）、"
             "整组替换、发布校验（6 条规则，422 逐条列路径）、版本对比，以及仅限草稿的删除。"
-            "身份与数据范围由 S2-IAM 桩（X-Role / X-User / X-Org-Id / X-Site-Id）提供。"
+            "身份默认由网关签名（X-Principal + X-IAM-Signature，AUTH_MODE=hmac）；"
+            "明文 X-Role 只在 AUTH_MODE=stub 的本地开发/测试模式生效，且生产环境拒绝启动。"
         ),
         version="1.0.0",
         openapi_tags=OPENAPI_TAGS,
@@ -115,12 +127,16 @@ def create_app(database_url: str | None = None) -> FastAPI:
         license_info={"name": "Proprietary - delivered for the client"},
     )
     application.state.database_url = database_url
+    application.state.auth_mode_override = auth_mode
+    application.state.auth_mode = None
+    application.state.iam_secret = None
     application.state.timezone = str(app_timezone()) if os.environ.get("APP_TIMEZONE") else "Asia/Shanghai"
     application.include_router(router)
     application.add_exception_handler(Invalid, invalid_handler)
     application.add_exception_handler(Conflict, conflict_handler)
     application.add_exception_handler(Forbidden, forbidden_handler)
     application.add_exception_handler(NotFound, not_found_handler)
+    application.add_exception_handler(AuthError, auth_handler)
     application.add_exception_handler(RequestValidationError, request_validation_handler)
 
     @application.get("/healthz", tags=["运维"], summary="存活检查（不访问数据库）")

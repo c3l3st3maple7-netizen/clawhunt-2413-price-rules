@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from sqlalchemy.orm import Session
 
 from app.config import app_timezone
+from app.iam import AuthError, verify_principal
 from app.models import PriceRuleSet
 from app.price_rules import (
     NotFound,
@@ -66,25 +67,47 @@ SessionDep = Annotated[Session, Depends(get_session)]
 
 
 def get_principal(
+    request: Request,
     x_role: Annotated[str | None, Header(alias="X-Role")] = None,
     x_user: Annotated[str | None, Header(alias="X-User")] = None,
     x_org_id: Annotated[str | None, Header(alias="X-Org-Id")] = None,
     x_site_id: Annotated[str | None, Header(alias="X-Site-Id")] = None,
+    x_principal: Annotated[str | None, Header(alias="X-Principal")] = None,
+    x_iam_signature: Annotated[str | None, Header(alias="X-IAM-Signature")] = None,
 ) -> Principal:
-    """S2-IAM stub. Missing identity → 401, unknown role → 403, else pass through."""
-    if not x_role or not x_org_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="缺少身份信息：需要 X-Role 与 X-Org-Id（S2-IAM 桩）",
+    """Resolve the caller.
+
+    Default mode `hmac`: only a gateway-signed `X-Principal` is accepted; the plain
+    `X-Role`/`X-Org-Id` headers are ignored, so a client cannot promote itself.
+    Mode `stub` (local dev/tests only) reads the plain headers and is refused at startup
+    when `APP_ENV=production`.
+    """
+    mode = getattr(request.app.state, "auth_mode", None)
+    if mode == "hmac":
+        secret = getattr(request.app.state, "iam_secret", None)
+        if not secret:
+            raise HTTPException(status_code=503, detail="身份服务尚未就绪")
+        try:
+            principal = verify_principal(x_principal, x_iam_signature, secret)
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        require_read(principal.role)
+        return principal
+    if mode == "stub":
+        if not x_role or not x_org_id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="缺少身份信息：需要 X-Role 与 X-Org-Id（仅 AUTH_MODE=stub 的本地开发模式）",
+            )
+        principal = Principal(
+            org_id=x_org_id,
+            user=(x_user or "unknown").strip() or "unknown",
+            role=x_role.strip(),
+            site_id=(x_site_id or "").strip() or None,
         )
-    principal = Principal(
-        org_id=x_org_id,
-        user=(x_user or "unknown").strip() or "unknown",
-        role=x_role.strip(),
-        site_id=(x_site_id or "").strip() or None,
-    )
-    require_read(principal.role)
-    return principal
+        require_read(principal.role)
+        return principal
+    raise HTTPException(status_code=503, detail="身份服务尚未就绪")
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]

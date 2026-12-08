@@ -36,6 +36,7 @@
 | 21 | `/diff` 若声明在 `/{rule_set_id}` 之后会被 UUID 解析吞掉 | 对比接口 422「不是 UUID」 | `/diff`、`/current` 先声明；测试守住 | `test_diff_is_not_swallowed_by_the_id_route` |
 | 22 | 没有 OpenAPI 描述，也没有审计列 | 交付物缺一项；平台约定要求 `created_by/updated_by` | `docs/openapi.json`（6 路径）+ `scripts/export_openapi.py`；补齐审计列 | `test_openapi_documents_every_endpoint`、`test_table_columns_follow_the_platform_conventions` |
 | 23 | 发布 422 后会话仍持有行锁/未回滚 | 同一个请求作用域内继续使用会话时报 `InFailedSqlTransaction` | 请求级会话（异常关闭即回滚）；测试断言拒绝后仍是 draft | `test_publish_with_errors_lists_every_path`、`test_publish_without_a_full_document_is_422_and_stays_draft` |
+| 24 | 身份来自明文的 `X-Role`/`X-Org-Id` 请求头（安全审查 blocked by `safety`：客户端可自报 `sys_admin` 提权） | 任何能访问端口的人都能把自己写成会所负责人去发布价格表 | 默认 `AUTH_MODE=hmac`：只接受网关 HMAC 签名的 `X-Principal` + `X-IAM-Signature`，校验签名与 `exp`，明文角色头被忽略；`AUTH_MODE=stub` 仅在非生产可用，`APP_ENV=production` 下拒绝启动；缺 `IAM_SHARED_SECRET` 也拒绝启动 | `test_plain_role_headers_are_ignored_in_hmac_mode`、`test_tampered_payload_is_401`、`test_expired_principal_is_401`、`test_stub_mode_is_refused_in_production`、`test_hmac_mode_without_a_secret_does_not_start`（`tests/test_iam.py`，13 例） |
 
 ## 未修复（有意保留）
 
