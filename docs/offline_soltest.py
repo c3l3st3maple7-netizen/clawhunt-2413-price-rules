@@ -1,12 +1,17 @@
 """Offline check of the six publish rules. No database, no secret, no pytest.
 
-    python docs/offline_soltest.py      # prints: 7/7 checks passed   (exit code 0)
+    python docs/offline_soltest.py      # prints one line: 7/7 checks passed   (exit code 0)
 
-Runs from any directory inside the repository. A version is `effective_from` plus `details`,
-exactly like the database row; `validate(details, effective_from, today)` takes the date from
-that column and the business date as arguments. Both are passed in explicitly here, so the
-result never depends on the machine clock (the publish endpoint passes APP_TIMEZONE's today).
-Each rule gets a case; the seventh check is the untouched version, which must be publishable.
+A version is a date (`effective_from`, a database column) plus a `details` document, exactly
+like the table row. The function under test has three required parameters:
+
+    def validate(details, effective_from, today)
+
+so this script passes all three by keyword; `effective_from` is NOT a key inside `details`,
+and `today` is the business date (the publish endpoint passes APP_TIMEZONE's today, this
+script passes a fixed date so the result never depends on the machine clock).
+
+Six cases, one per rule, plus the untouched version which must be publishable: 7 checks.
 """
 
 import datetime as dt
@@ -22,23 +27,25 @@ else:
 
 from app.price_rules import validate
 
-TODAY = dt.date(2026, 12, 10)
+BUSINESS_DATE = dt.date(2026, 12, 10)
 
 
 def version():
-    """One publishable version: future effective date, four product types, monotonic discounts."""
+    """One publishable version: future effective date plus a complete details document."""
+    catalog = [
+        ("workstation", 200000, 180000, 0, 7),
+        ("private_office", 2000000, 1800000, 7, 14),
+        ("meeting_room", 50000, 40000, 0, 0),
+        ("event_space", 500000, 450000, 0, 3),
+    ]
     return {
-        "effective_from": TODAY,
+        "effective_from": BUSINESS_DATE,
         "details": {
             "products": [
-                {"product_type": "workstation", "list_price_cents": 200000,
-                 "floor_price_cents": 180000, "free_days": 0, "max_free_days": 7},
-                {"product_type": "private_office", "list_price_cents": 2000000,
-                 "floor_price_cents": 1800000, "free_days": 7, "max_free_days": 14},
-                {"product_type": "meeting_room", "list_price_cents": 50000,
-                 "floor_price_cents": 40000, "free_days": 0, "max_free_days": 0},
-                {"product_type": "event_space", "list_price_cents": 500000,
-                 "floor_price_cents": 450000, "free_days": 0, "max_free_days": 3},
+                {"product_type": name, "list_price_cents": list_price,
+                 "floor_price_cents": floor_price, "free_days": free_days,
+                 "max_free_days": max_free_days}
+                for name, list_price, floor_price, free_days, max_free_days in catalog
             ],
             "term_discounts": [
                 {"min_term_months": 12, "bps": 0},
@@ -51,35 +58,49 @@ def version():
     }
 
 
-def drop_meeting_room(doc):
-    doc["details"]["products"].pop(2)
+def drop_meeting_room(version_row):
+    version_row["details"]["products"].pop(2)
 
 
-def floor_above_list(doc):
-    doc["details"]["products"][0]["floor_price_cents"] = 999999
+def floor_above_list(version_row):
+    version_row["details"]["products"][0]["floor_price_cents"] = 999999
 
 
-def bps_out_of_range(doc):
-    doc["details"]["term_discounts"][0]["bps"] = 10001
+def bps_out_of_range(version_row):
+    version_row["details"]["term_discounts"][1]["bps"] = 10001
 
 
-def discount_not_monotonic(doc):
-    doc["details"]["term_discounts"][1]["bps"] = -1
+def discount_not_monotonic(version_row):
+    version_row["details"]["term_discounts"][1]["bps"] = -1
 
 
-def max_free_below_free(doc):
-    doc["details"]["products"][1]["max_free_days"] = 1
+def max_free_below_free(version_row):
+    version_row["details"]["products"][1]["max_free_days"] = 1
 
 
-def keep(doc):
-    """Rule 5 is about the business date, not the document: the case shifts `today` below."""
+def keep(version_row):
+    """Rule 5 is about the business date, not the document: the case moves the date instead."""
 
 
-# (rule, expected error path, mutation, how many days the business date is moved past the version)
+def run_case(rule, expected_path, mutate, days_moved):
+    version_row = version()
+    mutate(version_row)
+    business_date = BUSINESS_DATE + dt.timedelta(days=days_moved)
+    errors = validate(details=version_row["details"],
+                      effective_from=version_row["effective_from"],
+                      today=business_date)
+    paths = set()
+    for error in errors:
+        paths.add(error["path"])
+    if expected_path in paths:
+        return None
+    return rule + ": expected path " + expected_path + ", got " + str(sorted(paths))
+
+
 CASES = [
     ("rule 1 missing product type", "products.meeting_room.list_price_cents", drop_meeting_room, 0),
     ("rule 2 floor above list price", "products.workstation.floor_price_cents", floor_above_list, 0),
-    ("rule 3 bps out of range", "term_discounts.0.bps", bps_out_of_range, 0),
+    ("rule 3 bps out of range", "term_discounts.1.bps", bps_out_of_range, 0),
     ("rule 4 discount not monotonic", "term_discounts", discount_not_monotonic, 0),
     ("rule 5 effective_from before today", "effective_from", keep, 1),
     ("rule 6 max_free_days below free_days", "products.private_office.max_free_days",
@@ -89,18 +110,16 @@ CASES = [
 
 def main():
     failures = []
-    for label, expected, mutate, today_shift in CASES:
-        doc = version()
-        mutate(doc)
-        today = TODAY + dt.timedelta(days=today_shift)
-        paths = set()
-        for issue in validate(doc["details"], doc["effective_from"], today):
-            paths.add(issue["path"])
-        if expected not in paths:
-            failures.append(label + ": expected path " + expected + ", got " + str(sorted(paths)))
+    for rule, expected_path, mutate, days_moved in CASES:
+        failure = run_case(rule, expected_path, mutate, days_moved)
+        if failure is not None:
+            failures.append(failure)
     untouched = version()
-    if validate(untouched["details"], untouched["effective_from"], TODAY) != []:
-        failures.append("untouched version: expected no errors")
+    errors = validate(details=untouched["details"],
+                      effective_from=untouched["effective_from"],
+                      today=BUSINESS_DATE)
+    if errors:
+        failures.append("untouched version: expected no errors, got " + str(errors))
     for failure in failures:
         print("FAIL " + failure)
     total = len(CASES) + 1
