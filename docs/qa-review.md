@@ -1,7 +1,9 @@
 # 对抗性 QA 记录 — S3-SALES-030 价格规则集
 
 两轮第三方视角的审查：第一轮针对领域代码（2026-12-05/06），第二轮在补齐 HTTP 层时针对
-「工单能否被真正验收」重新过了一遍（2026-12-08）。每条都给出复现方式、影响与回归测试；
+「工单能否被真正验收」重新过了一遍（2026-12-08），第三轮按预检意见复核安全与可复现性（2026-12-09：
+移除 stub 身份模式、给不可信输入加硬上限、离线脚本改为可直接执行的普通脚本）。
+每条都给出复现方式、影响与回归测试；
 所有修复都在 `tests/` 里有对应断言，闸门为 `sh scripts/test.sh`（PostgreSQL 16.4 + ruff + mypy + pytest）。
 
 ## 第一轮（领域层）
@@ -36,7 +38,10 @@
 | 21 | `/diff` 若声明在 `/{rule_set_id}` 之后会被 UUID 解析吞掉 | 对比接口 422「不是 UUID」 | `/diff`、`/current` 先声明；测试守住 | `test_diff_is_not_swallowed_by_the_id_route` |
 | 22 | 没有 OpenAPI 描述，也没有审计列 | 交付物缺一项；平台约定要求 `created_by/updated_by` | `docs/openapi.json`（6 路径）+ `scripts/export_openapi.py`；补齐审计列 | `test_openapi_documents_every_endpoint`、`test_table_columns_follow_the_platform_conventions` |
 | 23 | 发布 422 后会话仍持有行锁/未回滚 | 同一个请求作用域内继续使用会话时报 `InFailedSqlTransaction` | 请求级会话（异常关闭即回滚）；测试断言拒绝后仍是 draft | `test_publish_with_errors_lists_every_path`、`test_publish_without_a_full_document_is_422_and_stays_draft` |
-| 24 | 身份来自明文的 `X-Role`/`X-Org-Id` 请求头（安全审查 blocked by `safety`：客户端可自报 `sys_admin` 提权） | 任何能访问端口的人都能把自己写成会所负责人去发布价格表 | 默认 `AUTH_MODE=hmac`：只接受网关 HMAC 签名的 `X-Principal` + `X-IAM-Signature`，校验签名与 `exp`，明文角色头被忽略；`AUTH_MODE=stub` 仅在非生产可用，`APP_ENV=production` 下拒绝启动；缺 `IAM_SHARED_SECRET` 也拒绝启动 | `test_plain_role_headers_are_ignored_in_hmac_mode`、`test_tampered_payload_is_401`、`test_expired_principal_is_401`、`test_stub_mode_is_refused_in_production`、`test_hmac_mode_without_a_secret_does_not_start`（`tests/test_iam.py`，13 例） |
+| 24 | 身份来自明文的 `X-Role`/`X-Org-Id` 请求头（安全审查 blocked by `safety`：客户端可自报 `sys_admin` 提权） | 任何能访问端口的人都能把自己写成会所负责人去发布价格表 | 只接受网关 HMAC 签名的 `X-Principal` + `X-IAM-Signature`，校验签名与 `exp`；缺 `IAM_SHARED_SECRET` 拒绝启动 | `test_plain_role_headers_are_not_auth`、`test_tampered_payload_is_401`、`test_expired_principal_is_401`、`test_missing_secret_does_not_start` |
+| 25 | 预检复核：即使加了 HMAC，仍保留 `AUTH_MODE=stub` 明文模式（只在 `APP_ENV=production` 时拒绝）——部署漏设 `APP_ENV` 就退化成可伪造身份 | 一次配置疏忽即可绕过整套签名 | **把 `stub` 模式从代码中删除**：`AUTH_MODE` 只接受 `hmac`，其它值拒绝启动；`get_principal` 不再声明也不读取 `X-Role`/`X-Org-Id`/`X-User`/`X-Site-Id`；无默认/回退密钥 | `test_only_hmac_is_an_accepted_auth_mode`、`test_plain_role_headers_are_not_auth`、`test_plain_headers_cannot_write_either`、`test_short_secret_does_not_start`（`tests/test_iam.py`，18 例） |
+| 26 | 预检复核：对不可信 JSON 直接 `copy.deepcopy` / `json.loads`，没有字节数、嵌套深度与条目数上限 | 10 MB 请求体、上万层嵌套数组或超大列表即可长期占用一个 worker（性能 DoS） | `app/limits.py` + `app/middleware.py`：请求体 ≤256 KiB（413）、JSON 嵌套 ≤6 层（422，在 `json` 解析前按字节扫描）、每段 ≤64 项、键/字符串 ≤64/512 字符；写入前用有界拷贝（只保留 JSON 类型）重建文档，删掉对请求数据的 `copy.deepcopy` | `test_oversized_body_is_413`、`test_deeply_nested_json_is_422_before_parsing`、`test_too_many_entries_in_one_section_is_422`、`test_sanitized_copy_*`（`tests/test_limits.py`，10 例） |
+| 27 | 预检复核：离线复现代码依赖 pytest 的收集机制与仓库内模块，`import` 到 `assert` 不自洽 | 评审按提交文本逐行执行时报 `NameError`/收集失败，复现失败 | `docs/offline_soltest.py` 改为**普通脚本**：`python docs/offline_soltest.py` 即打印 `7/7 checks passed`，不依赖 pytest、不连数据库、不读环境变量，`sys.path` 自行定位仓库根 | `test_offline_check_runs_as_a_plain_script`（子进程 `cwd=/` 运行）、`test_import_and_validate_without_database_or_secret` |
 
 ## 未修复（有意保留）
 

@@ -2,20 +2,20 @@
 
 The API never trusts a bare `X-Role`/`X-Org-Id` pair: those headers can be typed by anyone
 who can reach the port, which would be privilege escalation (a sales rep could claim
-`sys_admin`). By default the principal must be **signed by the identity gateway**:
+`sys_admin`). There is exactly **one** authentication mode — the principal must be signed
+by the identity gateway:
 
     X-Principal:     base64url(JSON claims)   {"org_id": "...", "role": "site_lead",
                                                "user": "...", "site_id": "..." | null,
                                                "iat": 1765000000, "exp": 1765000300}
     X-IAM-Signature: hex HMAC-SHA256(IAM_SHARED_SECRET, X-Principal)
 
-The signature and the expiry are verified on every request, and `X-Role` is ignored, so a
-client cannot promote itself. When S2-IAM is delivered, the gateway either keeps minting
-this header or `get_principal` is swapped for the IAM SDK call — the rest of the API is
-unchanged.
-
-`AUTH_MODE=stub` (plain headers) exists only for local development and the test suite; the
-process refuses to start with it when `APP_ENV=production`.
+The signature and the expiry are verified on every request, and no plain role header is
+read at all, so a client cannot promote itself. The secret is only ever read from the
+environment: there is no default, no generated fallback and no bypass mode, so a deployment
+cannot start with a weak identity check by accident. When S2-IAM is delivered, the gateway
+either keeps minting this header or `get_principal` is swapped for the IAM SDK call — the
+rest of the API is unchanged.
 """
 
 from __future__ import annotations
@@ -32,7 +32,6 @@ from typing import Any
 from app.config import SettingsError
 from app.schemas import Principal
 
-AUTH_MODES = ("hmac", "stub")
 MIN_SECRET_LENGTH = 16
 
 
@@ -45,23 +44,25 @@ class AuthError(Exception):
         self.status_code = status_code
 
 
-def resolve_auth_config(override_mode: str | None = None) -> tuple[str, str | None]:
-    mode = (override_mode or os.environ.get("AUTH_MODE", "hmac")).strip().lower()
-    if mode not in AUTH_MODES:
-        raise SettingsError(f"AUTH_MODE 必须是 {AUTH_MODES} 之一，收到 {mode!r}")
-    if mode == "stub" and os.environ.get("APP_ENV", "").strip().lower() == "production":
+def resolve_auth_config() -> str:
+    """Return the HMAC secret, or stop the process when it is missing or unusable.
+
+    Called at startup: a service that cannot verify identities must not come up and serve
+    unauthenticated traffic. `AUTH_MODE` may only be `hmac`; any other value (including the
+    former plain-header `stub` mode) is a configuration error.
+    """
+    mode = os.environ.get("AUTH_MODE", "hmac").strip().lower()
+    if mode != "hmac":
         raise SettingsError(
-            "AUTH_MODE=stub 不允许在生产环境启动：明文 X-Role 可被伪造，请使用 AUTH_MODE=hmac"
+            f"AUTH_MODE 只允许 hmac（收到 {mode!r}）：明文角色头可被伪造，该模式已移除"
         )
     secret = os.environ.get("IAM_SHARED_SECRET")
-    if mode == "hmac":
-        if not secret or len(secret) < MIN_SECRET_LENGTH:
-            raise SettingsError(
-                f"IAM_SHARED_SECRET 未设置或过短（至少 {MIN_SECRET_LENGTH} 个字符）；"
-                "身份必须由网关签名，不能信任客户端自报的角色"
-            )
-        return mode, secret
-    return mode, None
+    if not secret or len(secret) < MIN_SECRET_LENGTH:
+        raise SettingsError(
+            f"IAM_SHARED_SECRET 未设置或过短（至少 {MIN_SECRET_LENGTH} 个字符）；"
+            "身份必须由网关签名，不能信任客户端自报的角色"
+        )
+    return secret
 
 
 def _b64encode(raw: bytes) -> str:

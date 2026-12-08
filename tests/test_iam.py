@@ -1,4 +1,8 @@
-"""Identity must not be spoofable: signed principals, expiry, and the production guard."""
+"""Identity must not be spoofable: signed principals only, expiry, and a hard startup guard.
+
+There is no plain-header mode to test any more: `X-Role`/`X-Org-Id` are not read by the API,
+and `AUTH_MODE` accepts only `hmac`. The tests below pin that down.
+"""
 
 from __future__ import annotations
 
@@ -8,38 +12,50 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import SettingsError
-from app.iam import AuthError, sign_principal, verify_principal
+from app.iam import AuthError, resolve_auth_config, sign_principal, verify_principal
 from app.main import create_app
-from tests.conftest import DETAILS, IAM_SECRET, READ_HEADERS, signed_headers
+from tests.conftest import DETAILS, IAM_SECRET, signed_headers
 
 BASE = "/api/sales/price-rule-sets"
+
+# Exactly what a hostile client would try after the old plain-header mode was removed.
+PLAIN_HEADERS = {
+    "X-Role": "sys_admin",
+    "X-User": "intruder",
+    "X-Org-Id": "org-1",
+    "X-Site-Id": "site-1",
+}
 
 
 def _create_body() -> dict:
     return {"site_id": "site-1", "effective_from": "2030-01-01", "details": DETAILS}
 
 
-def test_signed_principal_can_read(secure_client: TestClient) -> None:
-    response = secure_client.get(BASE, headers=signed_headers(
+def test_signed_principal_can_read(client: TestClient) -> None:
+    response = client.get(BASE, headers=signed_headers(
         {"org_id": "org-1", "role": "sales_rep", "user": "rep-1", "exp": int(time.time()) + 300}))
     assert response.status_code == 200
     assert response.json()["total"] == 0
 
 
-def test_plain_role_headers_are_ignored_in_hmac_mode(secure_client: TestClient) -> None:
-    """A client typing X-Role: sys_admin must not get in."""
-    response = secure_client.get(BASE, headers=READ_HEADERS)
+def test_plain_role_headers_are_not_auth(client: TestClient) -> None:
+    """Typing X-Role: sys_admin must not get in — the header is not read at all."""
+    response = client.get(BASE, headers=PLAIN_HEADERS)
     assert response.status_code == 401
-    assert "签名" in response.json()["detail"] or "身份" in response.json()["detail"]
+    assert "身份" in response.json()["detail"]
 
 
-def test_forged_signature_is_401(secure_client: TestClient) -> None:
+def test_plain_headers_cannot_write_either(client: TestClient) -> None:
+    assert client.post(BASE, json=_create_body(), headers=PLAIN_HEADERS).status_code == 401
+
+
+def test_forged_signature_is_401(client: TestClient) -> None:
     headers = signed_headers()
     headers["X-IAM-Signature"] = "0" * 64
-    assert secure_client.get(BASE, headers=headers).status_code == 401
+    assert client.get(BASE, headers=headers).status_code == 401
 
 
-def test_tampered_payload_is_401(secure_client: TestClient) -> None:
+def test_tampered_payload_is_401(client: TestClient) -> None:
     """Self-promotion: swap the signed claims for a sys_admin payload."""
     good = signed_headers(
         {"org_id": "org-1", "role": "sales_rep", "user": "rep-1", "exp": int(time.time()) + 300})
@@ -48,41 +64,41 @@ def test_tampered_payload_is_401(secure_client: TestClient) -> None:
         IAM_SECRET,
     )
     headers = {"X-Principal": evil_payload, "X-IAM-Signature": good["X-IAM-Signature"]}
-    assert secure_client.get(BASE, headers=headers).status_code == 401
+    assert client.get(BASE, headers=headers).status_code == 401
 
 
-def test_expired_principal_is_401(secure_client: TestClient) -> None:
+def test_expired_principal_is_401(client: TestClient) -> None:
     headers = signed_headers(
         {"org_id": "org-1", "role": "sales_rep", "user": "rep-1", "exp": int(time.time()) - 1})
-    assert secure_client.get(BASE, headers=headers).status_code == 401
+    assert client.get(BASE, headers=headers).status_code == 401
 
 
-def test_overlong_ttl_is_401(secure_client: TestClient) -> None:
+def test_overlong_ttl_is_401(client: TestClient) -> None:
     headers = signed_headers(
         {"org_id": "org-1", "role": "sales_rep", "user": "rep-1", "exp": int(time.time()) + 7200})
-    assert secure_client.get(BASE, headers=headers).status_code == 401
+    assert client.get(BASE, headers=headers).status_code == 401
 
 
-def test_unknown_role_is_403(secure_client: TestClient) -> None:
+def test_unknown_role_is_403(client: TestClient) -> None:
     headers = signed_headers(
         {"org_id": "org-1", "role": "intern", "user": "x", "exp": int(time.time()) + 300})
-    assert secure_client.get(BASE, headers=headers).status_code == 403
+    assert client.get(BASE, headers=headers).status_code == 403
 
 
-def test_signed_sales_rep_cannot_write(secure_client: TestClient) -> None:
+def test_signed_sales_rep_cannot_write(client: TestClient) -> None:
     headers = signed_headers(
         {"org_id": "org-1", "role": "sales_rep", "user": "rep-1", "exp": int(time.time()) + 300})
-    response = secure_client.post(BASE, json=_create_body(), headers=headers)
+    response = client.post(BASE, json=_create_body(), headers=headers)
     assert response.status_code == 403
 
 
-def test_signed_site_scope_is_enforced(secure_client: TestClient) -> None:
+def test_signed_site_scope_is_enforced(client: TestClient) -> None:
     headers = signed_headers(
         {"org_id": "org-1", "role": "site_lead", "user": "lead-1", "site_id": "site-1",
          "exp": int(time.time()) + 300})
-    assert secure_client.post(BASE, json=_create_body(), headers=headers).status_code == 201
+    assert client.post(BASE, json=_create_body(), headers=headers).status_code == 201
     other = {**_create_body(), "site_id": "site-2"}
-    assert secure_client.post(BASE, json=other, headers=headers).status_code == 404
+    assert client.post(BASE, json=other, headers=headers).status_code == 404
 
 
 def test_verify_principal_round_trip() -> None:
@@ -100,16 +116,28 @@ def test_missing_signature_is_auth_error() -> None:
     assert info.value.status_code == 401
 
 
-def test_stub_mode_is_refused_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("AUTH_MODE", "stub")
-    application = create_app(auth_mode="stub")
+def test_resolve_auth_config_returns_the_secret() -> None:
+    assert resolve_auth_config() == IAM_SECRET
+
+
+@pytest.mark.parametrize("mode", ["stub", "none", "plain"])
+def test_only_hmac_is_an_accepted_auth_mode(mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The plain-header mode is gone: asking for it is a configuration error, not a fallback."""
+    monkeypatch.setenv("AUTH_MODE", mode)
+    application = create_app()
     with pytest.raises(SettingsError), TestClient(application):
         pass
 
 
-def test_hmac_mode_without_a_secret_does_not_start(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_secret_does_not_start(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("IAM_SHARED_SECRET", raising=False)
-    application = create_app(auth_mode="hmac")
+    application = create_app()
+    with pytest.raises(SettingsError), TestClient(application):
+        pass
+
+
+def test_short_secret_does_not_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IAM_SHARED_SECRET", "too-short")
+    application = create_app()
     with pytest.raises(SettingsError), TestClient(application):
         pass

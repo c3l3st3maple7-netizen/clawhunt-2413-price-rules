@@ -630,7 +630,7 @@
     "contact": {
       "name": "S3-SALES-030 delivery"
     },
-    "description": "价格规则集（draft/published/archived）的维护接口：列表、详情、新建（可复制版本）、整组替换、发布校验（6 条规则，422 逐条列路径）、版本对比，以及仅限草稿的删除。身份默认由网关签名（X-Principal + X-IAM-Signature，AUTH_MODE=hmac）；明文 X-Role 只在 AUTH_MODE=stub 的本地开发/测试模式生效，且生产环境拒绝启动。",
+    "description": "价格规则集（draft/published/archived）的维护接口：列表、详情、新建（可复制版本）、整组替换、发布校验（6 条规则，422 逐条列路径）、版本对比，以及仅限草稿的删除。身份只接受网关签名的 X-Principal + X-IAM-Signature（HMAC-SHA256），无明文角色头、无开发旁路；请求体不超过 256 KiB、JSON 嵌套不超过 6 层、每个数组不超过 64 项。",
     "license": {
       "name": "Proprietary - delivered for the client"
     },
@@ -700,70 +700,6 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Role",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Role"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-User",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Org-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Org-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Site-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Site-Id"
             }
           },
           {
@@ -859,70 +795,6 @@
       "post": {
         "operationId": "create_endpoint_api_sales_price_rule_sets_post",
         "parameters": [
-          {
-            "in": "header",
-            "name": "X-Role",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Role"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-User",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Org-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Org-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Site-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Site-Id"
-            }
-          },
           {
             "in": "header",
             "name": "X-Principal",
@@ -1047,70 +919,6 @@
           },
           {
             "in": "header",
-            "name": "X-Role",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Role"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-User",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Org-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Org-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Site-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Site-Id"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-Principal",
             "required": false,
             "schema": {
@@ -1226,70 +1034,6 @@
           },
           {
             "in": "header",
-            "name": "X-Role",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Role"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-User",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Org-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Org-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Site-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Site-Id"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-Principal",
             "required": false,
             "schema": {
@@ -1395,70 +1139,6 @@
           },
           {
             "in": "header",
-            "name": "X-Role",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Role"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-User",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Org-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Org-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Site-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Site-Id"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-Principal",
             "required": false,
             "schema": {
@@ -1551,70 +1231,6 @@
               "format": "uuid",
               "title": "Rule Set Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Role",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Role"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-User",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Org-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Org-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Site-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Site-Id"
             }
           },
           {
@@ -1718,70 +1334,6 @@
               "format": "uuid",
               "title": "Rule Set Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Role",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Role"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-User",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Org-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Org-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Site-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Site-Id"
             }
           },
           {
@@ -1897,70 +1449,6 @@
               "format": "uuid",
               "title": "Rule Set Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Role",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Role"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-User",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-User"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Org-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Org-Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Site-Id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Site-Id"
             }
           },
           {

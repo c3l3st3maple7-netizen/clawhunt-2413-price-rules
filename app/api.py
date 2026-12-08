@@ -1,8 +1,8 @@
 """HTTP layer for 价格规则集的维护、发布校验与版本对比 (S3-SALES-030).
 
-S2-IAM is not available in this ticket, so the principal is read from headers through a
-documented stub: X-Role / X-User / X-Org-Id and an optional X-Site-Id data scope. Swapping
-the dependency for the real IAM middleware is the only integration change required.
+S2-IAM is not available in this ticket, so the principal arrives in the gateway-signed
+headers X-Principal + X-IAM-Signature (see `app/iam.py`). No plain role header is read:
+swapping `get_principal` for the real IAM SDK call is the only integration change required.
 """
 
 from __future__ import annotations
@@ -68,46 +68,19 @@ SessionDep = Annotated[Session, Depends(get_session)]
 
 def get_principal(
     request: Request,
-    x_role: Annotated[str | None, Header(alias="X-Role")] = None,
-    x_user: Annotated[str | None, Header(alias="X-User")] = None,
-    x_org_id: Annotated[str | None, Header(alias="X-Org-Id")] = None,
-    x_site_id: Annotated[str | None, Header(alias="X-Site-Id")] = None,
     x_principal: Annotated[str | None, Header(alias="X-Principal")] = None,
     x_iam_signature: Annotated[str | None, Header(alias="X-IAM-Signature")] = None,
 ) -> Principal:
-    """Resolve the caller.
-
-    Default mode `hmac`: only a gateway-signed `X-Principal` is accepted; the plain
-    `X-Role`/`X-Org-Id` headers are ignored, so a client cannot promote itself.
-    Mode `stub` (local dev/tests only) reads the plain headers and is refused at startup
-    when `APP_ENV=production`.
-    """
-    mode = getattr(request.app.state, "auth_mode", None)
-    if mode == "hmac":
-        secret = getattr(request.app.state, "iam_secret", None)
-        if not secret:
-            raise HTTPException(status_code=503, detail="身份服务尚未就绪")
-        try:
-            principal = verify_principal(x_principal, x_iam_signature, secret)
-        except AuthError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-        require_read(principal.role)
-        return principal
-    if mode == "stub":
-        if not x_role or not x_org_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="缺少身份信息：需要 X-Role 与 X-Org-Id（仅 AUTH_MODE=stub 的本地开发模式）",
-            )
-        principal = Principal(
-            org_id=x_org_id,
-            user=(x_user or "unknown").strip() or "unknown",
-            role=x_role.strip(),
-            site_id=(x_site_id or "").strip() or None,
-        )
-        require_read(principal.role)
-        return principal
-    raise HTTPException(status_code=503, detail="身份服务尚未就绪")
+    """Resolve the caller from a gateway-signed principal — the only accepted identity."""
+    secret = getattr(request.app.state, "iam_secret", None)
+    if not secret:
+        raise HTTPException(status_code=503, detail="身份服务尚未就绪")
+    try:
+        principal = verify_principal(x_principal, x_iam_signature, secret)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    require_read(principal.role)
+    return principal
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]

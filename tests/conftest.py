@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -25,13 +26,45 @@ os.environ.setdefault("IAM_SHARED_SECRET", "test-secret-0123456789")
 
 IAM_SECRET = os.environ["IAM_SHARED_SECRET"]
 
+from app.iam import sign_principal  # noqa: E402
 from app.main import create_app  # noqa: E402
 
 TODAY = dt.date(2026, 12, 5)
 
-WRITE_HEADERS = {"X-Role": "site_lead", "X-User": "lead-1", "X-Org-Id": "org-1"}
-READ_HEADERS = {"X-Role": "sales_rep", "X-User": "rep-1", "X-Org-Id": "org-1"}
-ADMIN_HEADERS = {"X-Role": "sys_admin", "X-User": "admin-1", "X-Org-Id": "org-1"}
+
+def signed(
+    role: str = "site_lead",
+    *,
+    user: str | None = None,
+    org: str = "org-1",
+    site: str | None = None,
+    ttl: int = 1800,
+) -> dict[str, str]:
+    """Gateway-signed headers — the only identity the API accepts."""
+    claims: dict[str, Any] = {
+        "org_id": org,
+        "role": role,
+        "user": user or f"{role}-1",
+        "exp": int(time.time()) + ttl,
+    }
+    if site is not None:
+        claims["site_id"] = site
+    payload, signature = sign_principal(claims, IAM_SECRET)
+    return {"X-Principal": payload, "X-IAM-Signature": signature}
+
+
+def signed_headers(claims: dict[str, Any] | None = None) -> dict[str, str]:
+    payload, signature = sign_principal(
+        claims or {"org_id": "org-1", "role": "site_lead", "user": "lead-1",
+                   "exp": int(time.time()) + 300},
+        IAM_SECRET,
+    )
+    return {"X-Principal": payload, "X-IAM-Signature": signature}
+
+
+WRITE_HEADERS = signed("site_lead", user="lead-1")
+READ_HEADERS = signed("sales_rep", user="rep-1")
+ADMIN_HEADERS = signed("sys_admin", user="admin-1")
 
 DETAILS: dict[str, Any] = {
     "products": [
@@ -96,31 +129,10 @@ def session(engine: Engine) -> Iterator[Session]:
 
 @pytest.fixture()
 def client(engine: Engine) -> Iterator[TestClient]:
-    """Plain-header mode: local development / the bulk of the API tests."""
-    application = create_app(os.environ["DATABASE_URL"], auth_mode="stub")
+    """Real app over a real PostgreSQL: HMAC signed principals, no bypass mode."""
+    application = create_app(os.environ["DATABASE_URL"])
     with TestClient(application) as test_client:
         yield test_client
-
-
-@pytest.fixture()
-def secure_client(engine: Engine) -> Iterator[TestClient]:
-    """Default (production) mode: only gateway-signed principals are accepted."""
-    application = create_app(os.environ["DATABASE_URL"], auth_mode="hmac")
-    with TestClient(application) as test_client:
-        yield test_client
-
-
-def signed_headers(claims: dict[str, Any] | None = None) -> dict[str, str]:
-    import time
-
-    from app.iam import sign_principal
-
-    payload, signature = sign_principal(
-        claims or {"org_id": "org-1", "role": "site_lead", "user": "lead-1",
-                  "exp": int(time.time()) + 300},
-        IAM_SECRET,
-    )
-    return {"X-Principal": payload, "X-IAM-Signature": signature}
 
 
 @pytest.fixture()

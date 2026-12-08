@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import app_timezone
-from tests.conftest import DETAILS, READ_HEADERS, WRITE_HEADERS
+from tests.conftest import DETAILS, READ_HEADERS, WRITE_HEADERS, signed
 
 BASE = "/api/sales/price-rule-sets"
 
@@ -74,7 +74,7 @@ def test_missing_identity_is_401(client: TestClient) -> None:
 
 
 def test_unknown_role_is_403(client: TestClient) -> None:
-    response = client.get(BASE, headers={"X-Role": "intern", "X-Org-Id": "org-1"})
+    response = client.get(BASE, headers=signed("intern", user="intern-1"))
     assert response.status_code == 403
 
 
@@ -115,7 +115,7 @@ def test_put_on_published_is_409(client: TestClient, role: str) -> None:
     """AC3: a published version is referenced by quotes, so PUT must be 409."""
     created = _create(client)
     assert _publish(client, created["id"]).status_code == 200
-    headers = {"X-Role": role, "X-User": "w", "X-Org-Id": "org-1"}
+    headers = signed(role, user="w")
     response = client.put(f"{BASE}/{created['id']}", json={"details": DETAILS}, headers=headers)
     assert response.status_code == 409
     assert response.json()["detail"]
@@ -311,7 +311,7 @@ def test_create_from_copy_from(client: TestClient) -> None:
 
 
 def test_create_from_another_tenant_copy_is_404(client: TestClient) -> None:
-    theirs = _create(client, headers={"X-Role": "site_lead", "X-User": "b", "X-Org-Id": "org-2"})
+    theirs = _create(client, headers=signed("site_lead", user="b", org="org-2"))
     response = client.post(
         BASE,
         json={"site_id": "site-1", "effective_from": _date(), "copy_from": theirs["id"]},
@@ -332,13 +332,13 @@ def test_detail_from_another_organisation_is_404(client: TestClient) -> None:
     created = _create(client)
     response = client.get(
         f"{BASE}/{created['id']}",
-        headers={"X-Role": "sales_rep", "X-User": "x", "X-Org-Id": "org-2"},
+        headers=signed("sales_rep", user="x", org="org-2"),
     )
     assert response.status_code == 404
 
 
 def test_site_scope_header_blocks_other_sites(client: TestClient) -> None:
-    scoped = {**WRITE_HEADERS, "X-Site-Id": "site-1"}
+    scoped = signed("site_lead", user="lead-1", site="site-1")
     response = client.post(
         BASE,
         json={"site_id": "site-2", "effective_from": _date(), "details": DETAILS},

@@ -14,7 +14,9 @@
 ```
 app/
   api.py            # 路由、身份依赖、状态码映射
-  iam.py            # 网关签名身份（HMAC）+ 本地 stub 模式与生产护栏
+  iam.py            # 网关签名身份（HMAC-SHA256）：验签、过期、角色；没有任何旁路模式
+  limits.py         # 不可信 JSON 的硬上限：字节/嵌套深度/条目数/类型 + 有界拷贝
+  middleware.py     # 路由前的 ASGI 守卫：请求体超限 413、JSON 嵌套过深 422
   main.py           # 应用工厂、异常处理器（422/409/403/404 统一响应体）
   models.py         # sales_price_rule_sets（UUID / org / site / 审计列 / 软删除）
   price_rules.py    # 6 条发布校验、状态迁移、版本号分配、版本对比
@@ -22,11 +24,12 @@ app/
   config.py         # 只从环境变量读配置（DATABASE_URL / APP_TIMEZONE）
   db.py             # engine / session 工厂
 migrations/versions/0001_price_rule_sets.py   # 唯一的 schema 来源（含 downgrade）
-tests/              # test_api.py(38) · test_price_rules.py(36) · test_adversarial.py(21) · test_iam.py(13)
-                    # test_migrations.py(6) · test_disclosure.py(7) · test_offline_import.py(2)
+tests/              # test_api.py(38) · test_price_rules.py(36) · test_adversarial.py(21) · test_iam.py(18)
+                    # test_limits.py(10) · test_migrations.py(6) · test_disclosure.py(7) · test_offline_import.py(2)
 SECURITY.md         # 披露与保密说明：仓库里有什么/没有什么、身份机制为何可公开、私有化选项
 scripts/            # test.sh（本地闸门）· demo.py · export_openapi.py · pg_start/pg_stop · reset_schema
-docs/               # openapi.json · qa-review.md · demo-output.txt · test-results.txt · offline_soltest.py（7 passed，无数据库）
+docs/               # openapi.json · qa-review.md · demo-output.txt · test-results.txt
+                    # offline_soltest.py（`python docs/offline_soltest.py` → 7/7 checks passed，无数据库、无 pytest）
 .github/workflows/ci.yml
 ```
 
@@ -42,7 +45,8 @@ export APP_TIMEZONE=Asia/Shanghai          # 可选，默认即 Asia/Shanghai
 python -m alembic upgrade head             # schema 只由 Alembic 管理，不使用 create_all
 
 uvicorn app.main:app --port 8000           # /docs 为交互式 API 文档
-python -m pytest -v                        # 123 passed（需要真实 PostgreSQL 16）
+python -m pytest -v                        # 138 passed（需要真实 PostgreSQL 16）
+python docs/offline_soltest.py             # 离线校验 6 条规则：7/7 checks passed，无需数据库、无需 pytest
 python -m scripts.demo                     # 端到端演示：草稿→发布→新版本→422→对比（输出见 docs/demo-output.txt）
 python -m scripts.export_openapi           # 重新生成 docs/openapi.json
 ```
@@ -50,7 +54,7 @@ python -m scripts.export_openapi           # 重新生成 docs/openapi.json
 本地一条命令的质检闸门（自带一次性 PostgreSQL 16.4 集群，跑完即停，见 §11）：
 
 ```sh
-sh scripts/test.sh     # ruff → mypy → alembic up/down/up → pytest 123 passed
+sh scripts/test.sh     # ruff → mypy → alembic up/down/up → pytest 138 passed
 ```
 
 CI 使用 GitHub Actions 的 `postgres:16` 服务容器，步骤与本闸门一致，见 `.github/workflows/ci.yml`。
@@ -123,14 +127,14 @@ X-IAM-Signature: hex(HMAC-SHA256(IAM_SHARED_SECRET, X-Principal))
 ```
 
 - 签名用 `hmac.compare_digest` 校验；`exp` 必填，过期或有效期超过 1 小时拒绝；`role` 必须是下面四种之一。
-- 校验失败 **401**，未知角色 **403**。hmac 模式下 `X-Role`/`X-Org-Id` **被完全忽略**，
-  所以客户端把 `X-Role` 写成 `sys_admin` 也进不来（`test_plain_role_headers_are_ignored_in_hmac_mode`）；
-  换掉已签名负载即验签失败（`test_tampered_payload_is_401`）。
+- 校验失败 **401**，未知角色 **403**。服务**根本不读取** `X-Role`/`X-Org-Id`/`X-User`/`X-Site-Id`，
+  所以客户端把 `X-Role` 写成 `sys_admin` 只会拿到 401（`test_plain_role_headers_are_not_auth`、
+  `test_plain_headers_cannot_write_either`）；换掉已签名负载即验签失败（`test_tampered_payload_is_401`）。
 - 数据范围：`org_id` 锁定组织，`site_id`（可选）锁定站点；跨组织/跨站点一律 404，不泄露存在性。
-- `AUTH_MODE=stub` 仅用于本地开发与测试（直接读 `X-Role`/`X-Org-Id`/`X-User`/`X-Site-Id`）：
-  当 `APP_ENV=production` 时进程**拒绝启动**（`test_stub_mode_is_refused_in_production`），
-  避免把可伪造的明文角色带上生产。hmac 模式缺 `IAM_SHARED_SECRET` 同样拒绝启动
-  （`test_hmac_mode_without_a_secret_does_not_start`）。
+- **没有旁路模式**：`AUTH_MODE` 只接受 `hmac`。明文头模式已从代码中删除，传 `AUTH_MODE=stub`（或任何其它值）
+  进程直接**拒绝启动**（`test_only_hmac_is_an_accepted_auth_mode`）；缺 `IAM_SHARED_SECRET` 或短于 16 字符
+  同样拒绝启动（`test_missing_secret_does_not_start`、`test_short_secret_does_not_start`）。
+  所以部署不可能「不小心」跑在弱身份上：没有默认密钥、没有回退密钥、没有可切换的弱模式。
 - 接 S2-IAM 时：网关继续签发这个头即可；或把 `app/api.py::get_principal` 换成 IAM SDK 校验，
   路由与全部业务规则不变。
 
@@ -224,8 +228,12 @@ draft ──publish(校验通过)──> published ──(发布新版本)──
 - 仓库内全部为虚构数据（工位/独立办公室/会议室/活动空间、org-1、site-1），**不含客户名称、真实企业或个人信息**。
 - 不含任何密钥、令牌、连接串口令；测试口令只出现在本地一次性集群脚本的默认值里，CI 用服务容器自带的临时口令。
 - 不引入任何向境外发送数据的第三方 SDK；依赖只有 FastAPI / SQLAlchemy / Alembic / psycopg / Pydantic 与测试工具。
-- 身份不可伪造：默认只接受网关 HMAC 签名的 `X-Principal`（含 `exp`），明文角色头被忽略；
-  stub 模式在 `APP_ENV=production` 下拒绝启动（§4）。
+- 身份不可伪造：只接受网关 HMAC 签名的 `X-Principal`（含 `exp`），明文角色头不被读取，
+  没有 stub/旁路模式，缺密钥即拒绝启动（§4）。
+- 不可信输入的硬上限：请求体 ≤256 KiB（超限 **413**）、JSON 嵌套 ≤6 层（超限 **422**，在 `json` 解析之前
+  按字节扫描，字符串内的括号不计）、每个数组段 ≤64 项、每个键/字符串 ≤64/512 字符；写入前用有界拷贝
+  重建文档（只保留 JSON 类型）并据此替代对请求数据的 `copy.deepcopy`。
+  见 `app/limits.py`、`app/middleware.py`、`tests/test_limits.py`（10 例）。
 - 错误响应不回显 SQL、堆栈或内部路径；越权统一 404，避免枚举。
 - 该接口只处理价格配置，不存个人信息；日志关掉 SQL echo。
 - **统一技术约定落地**：业务表含 `id/org_id/site_id/created_at/created_by/updated_at/deleted_at`；
@@ -240,17 +248,17 @@ draft ──publish(校验通过)──> published ──(发布新版本)──
   → ruff check（app tests scripts）
   → mypy（app tests）
   → 重建 public schema → alembic upgrade head → downgrade base → upgrade head
-  → pytest（123 passed）
+  → pytest（138 passed）
   → 退出时 pg_ctl stop；实测残留 postgres 进程 0 个
 ```
 
-实测（2026-12-08，本机）：
+实测（2026-12-09，本机）：
 
 ```
 postgres: PostgreSQL 16.4 on x86_64-pc-linux-gnu ...
 All checks passed!
-Success: no issues found in 14 source files
-123 passed in 97.21s
+Success: no issues found in 21 source files
+138 passed in 97.77s
 ```
 
 GitHub Actions（`.github/workflows/ci.yml`，`postgres:16` 服务容器）：依赖安装 → PostgreSQL 版本打印 →

@@ -7,7 +7,6 @@ against a real PostgreSQL session.
 
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import uuid
 from typing import Any
@@ -15,6 +14,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.limits import MAX_LIST_ITEMS, LimitExceeded, sanitized_copy
 from app.models import PriceRuleSet
 
 PRODUCT_TYPES = ("workstation", "private_office", "meeting_room", "event_space")
@@ -83,6 +83,20 @@ def _as_int(value: Any) -> int | None:
 
 def _issue(path: str, message: str) -> dict[str, str]:
     return {"path": path, "message": message}
+
+
+def bounded_details(details: Any) -> Any:
+    """Sanitised copy of an untrusted document, or 422 when it breaks the input bounds.
+
+    Replaces `copy.deepcopy` on request data: only JSON types survive, and size, depth and
+    item counts are capped (see `app.limits`), so a hostile document cannot allocate its way
+    through the service. A document of the wrong shape is still stored and rejected at
+    publish time by `validate()`, so the draft keeps the client's error to fix.
+    """
+    try:
+        return sanitized_copy(details)
+    except LimitExceeded as exc:
+        raise Invalid([_issue("details", f"明细超出允许范围：{exc}")]) from exc
 
 
 def _validate_products(details: dict[str, Any]) -> list[dict[str, str]]:
@@ -319,6 +333,15 @@ def validate(details: Any, effective_from: dt.date, today: dt.date) -> list[dict
     """Return every publish-time problem as {path, message}; empty list means publishable."""
     if not isinstance(details, dict):
         return [_issue("details", "规则 1：明细必须是 JSON 对象")]
+    oversized = [
+        _issue(section, f"{section} 条目数超过上限 {MAX_LIST_ITEMS}")
+        for section in DETAIL_SECTIONS
+        if isinstance(details.get(section), list) and len(details[section]) > MAX_LIST_ITEMS
+    ]
+    if oversized:
+        # Reject before walking a hostile number of entries; the body cap alone cannot stop
+        # a million tiny records from being slow to validate.
+        return oversized
     errors: list[dict[str, str]] = []
     errors.extend(_validate_products(details))
     errors.extend(_validate_term_discounts(details))
@@ -442,7 +465,7 @@ def create_draft(
             or source.site_id != site_id
         ):
             raise NotFound("copy_from 指定的价格规则集不存在")
-        details = copy.deepcopy(source.details)
+        details = source.details
     if details is None:
         raise Invalid([_issue("details", "新建草稿必须提供 details 或 copy_from")])
     rule_set = PriceRuleSet(
@@ -451,7 +474,7 @@ def create_draft(
         version_no=version,
         status="draft",
         effective_from=effective_from,
-        details=copy.deepcopy(details),
+        details=bounded_details(details),
         note=note,
         created_by=actor,
         updated_by=actor,
@@ -470,7 +493,7 @@ def update_draft(
         raise NotFound("价格规则集不存在")
     if rule_set.status != "draft":
         raise Conflict(f"只有草稿可以修改（当前状态：{rule_set.status}）")
-    rule_set.details = copy.deepcopy(details)
+    rule_set.details = bounded_details(details)
     rule_set.updated_by = actor
     rule_set.updated_at = utcnow()
     session.commit()

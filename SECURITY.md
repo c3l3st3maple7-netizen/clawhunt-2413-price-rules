@@ -32,8 +32,9 @@
 
 ## 3. 生产部署要求
 
-1. `APP_ENV=production`、`AUTH_MODE=hmac`，并设置 32+ 字符的 `IAM_SHARED_SECRET`；
-   服务在 `AUTH_MODE=stub` 或缺少密钥时**拒绝启动**，不会静默降级。
+1. `AUTH_MODE=hmac`（唯一支持的模式）并设置 32+ 字符的 `IAM_SHARED_SECRET`；
+   服务在 `AUTH_MODE` 为其它值、缺少密钥或密钥过短时**拒绝启动**，不会静默降级。
+   明文角色头（`X-Role` 等）已从代码中删除，生产环境没有可切换的弱模式。
 2. 价格规则服务只在内网/私网入口暴露，由网关注入签名头；不要允许公网直接访问。
 3. `DATABASE_URL` 使用最小权限账号（本单只需目标 schema 的 DDL/DML 权限），启用 TLS。
 4. 日志不记录请求头与 SQL 参数；错误响应不回显堆栈。
