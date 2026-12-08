@@ -1,17 +1,14 @@
-"""Offline check of the six publish rules. No database, no secret, no pytest.
+"""Offline check of the six publish rules: no database, no secret, no pytest.
 
-    python docs/offline_soltest.py      # prints one line: 7/7 checks passed   (exit code 0)
+    python docs/offline_soltest.py
 
-A version is a date (`effective_from`, a database column) plus a `details` document, exactly
-like the table row. The function under test has three required parameters:
+Prints one line, "7/7 checks passed", and exits 0. Each check builds a fresh copy of one
+publishable version and asserts the error path the 422 body would report.
 
-    def validate(details, effective_from, today)
-
-so this script passes all three by keyword; `effective_from` is NOT a key inside `details`,
-and `today` is the business date (the publish endpoint passes APP_TIMEZONE's today, this
-script passes a fixed date so the result never depends on the machine clock).
-
-Six cases, one per rule, plus the untouched version which must be publishable: 7 checks.
+The function under test is validate(details, effective_from, today): three required
+arguments. effective_from is the database column (not a key inside details) and today is the
+business date; both are passed by keyword here, with a fixed date, so the result is the same
+on any machine and any day.
 """
 
 import datetime as dt
@@ -23,121 +20,125 @@ for folder in Path(__file__).resolve().parents:
         sys.path.insert(0, str(folder))
         break
 else:
-    raise SystemExit("app/price_rules.py not found - run this file inside the repository")
+    raise SystemExit("run this file inside the repository")
 
 from app.price_rules import validate
 
-BUSINESS_DATE = dt.date(2026, 12, 10)
-PRODUCT_TYPES = ("workstation", "private_office", "meeting_room", "event_space")
+TODAY = dt.date(2026, 12, 10)
+
+PRODUCT_ROWS = [
+    ["workstation", 200000, 180000, 0, 7],
+    ["private_office", 2000000, 1800000, 7, 14],
+    ["meeting_room", 50000, 40000, 0, 0],
+    ["event_space", 500000, 450000, 0, 3],
+]
 
 
-def version():
-    """One publishable version: future effective date plus a complete details document."""
-    catalog = [
-        ("workstation", 200000, 180000, 0, 7),
-        ("private_office", 2000000, 1800000, 7, 14),
-        ("meeting_room", 50000, 40000, 0, 0),
-        ("event_space", 500000, 450000, 0, 3),
-    ]
+def product(row):
     return {
-        "effective_from": BUSINESS_DATE,
-        "details": {
-            "products": [
-                {"product_type": name, "list_price_cents": list_price,
-                 "floor_price_cents": floor_price, "free_days": free_days,
-                 "max_free_days": max_free_days}
-                for name, list_price, floor_price, free_days, max_free_days in catalog
-            ],
-            "term_discounts": [
-                {"min_term_months": 12, "bps": 0},
-                {"min_term_months": 24, "bps": 500},
-            ],
-            "payment_adjustments": [{"cycle": "monthly", "bps": 0}],
-            "quantity_discounts": [],
-            "deposit_months": 2,
-        },
+        "product_type": row[0],
+        "list_price_cents": row[1],
+        "floor_price_cents": row[2],
+        "free_days": row[3],
+        "max_free_days": row[4],
     }
 
 
-def rule1_every_product_type_is_required():
-    """Leaving out any one product type must report that type's missing-price path."""
-    problems = []
-    for missing in PRODUCT_TYPES:
-        version_row = version()
-        version_row["details"]["products"] = [
-            product for product in version_row["details"]["products"]
-            if product["product_type"] != missing
-        ]
-        errors = validate(details=version_row["details"],
-                          effective_from=version_row["effective_from"],
-                          today=BUSINESS_DATE)
-        expected_path = "products." + missing + ".list_price_cents"
-        if expected_path not in {error["path"] for error in errors}:
-            problems.append("rule 1: " + missing + " was not reported")
-    return problems
+def details(rows=None):
+    return {
+        "products": [product(row) for row in (rows if rows is not None else PRODUCT_ROWS)],
+        "term_discounts": [
+            {"min_term_months": 12, "bps": 0},
+            {"min_term_months": 24, "bps": 500},
+        ],
+        "payment_adjustments": [{"cycle": "monthly", "bps": 0}],
+        "quantity_discounts": [],
+        "deposit_months": 2,
+    }
 
 
-def floor_above_list(version_row):
-    version_row["details"]["products"][0]["floor_price_cents"] = 999999
+def errors_of(document, business_date):
+    result = validate(details=document, effective_from=TODAY, today=business_date)
+    return [item["path"] for item in result]
 
 
-def bps_out_of_range(version_row):
-    version_row["details"]["term_discounts"][1]["bps"] = 10001
+def check_rule1(failures):
+    """Rule 1: every one of the four product types must be present."""
+    for row in PRODUCT_ROWS:
+        remaining = [other for other in PRODUCT_ROWS if other[0] != row[0]]
+        paths = errors_of(details(remaining), TODAY)
+        expected = "products." + row[0] + ".list_price_cents"
+        if expected not in paths:
+            failures.append("rule 1: " + expected + " was not reported")
 
 
-def discount_not_monotonic(version_row):
-    version_row["details"]["term_discounts"][1]["bps"] = -1
+def check_rule2(failures):
+    """Rule 2: floor price may not exceed the list price."""
+    document = details()
+    document["products"][0]["floor_price_cents"] = 999999
+    expected = "products.workstation.floor_price_cents"
+    if expected not in errors_of(document, TODAY):
+        failures.append("rule 2: " + expected + " was not reported")
 
 
-def max_free_below_free(version_row):
-    version_row["details"]["products"][1]["max_free_days"] = 1
+def check_rule3(failures):
+    """Rule 3: every bps value must be inside its range."""
+    document = details()
+    document["term_discounts"][1]["bps"] = 10001
+    expected = "term_discounts.1.bps"
+    if expected not in errors_of(document, TODAY):
+        failures.append("rule 3: " + expected + " was not reported")
 
 
-def keep(version_row):
-    """Rule 5 is about the business date, not the document: the case moves the date instead."""
+def check_rule4(failures):
+    """Rule 4: the term discount must not fall as min_term_months grows."""
+    document = details()
+    document["term_discounts"][1]["bps"] = -1
+    expected = "term_discounts"
+    if expected not in errors_of(document, TODAY):
+        failures.append("rule 4: " + expected + " was not reported")
 
 
-def run_case(rule, expected_path, mutate, days_moved):
-    version_row = version()
-    mutate(version_row)
-    business_date = BUSINESS_DATE + dt.timedelta(days=days_moved)
-    errors = validate(details=version_row["details"],
-                      effective_from=version_row["effective_from"],
-                      today=business_date)
-    paths = set()
-    for error in errors:
-        paths.add(error["path"])
-    if expected_path in paths:
-        return None
-    return rule + ": expected path " + expected_path + ", got " + str(sorted(paths))
+def check_rule5(failures):
+    """Rule 5: the effective date may not be before the business date."""
+    expected = "effective_from"
+    if expected not in errors_of(details(), TODAY + dt.timedelta(days=1)):
+        failures.append("rule 5: " + expected + " was not reported")
 
 
-CASES = [
-    ("rule 2 floor above list price", "products.workstation.floor_price_cents", floor_above_list, 0),
-    ("rule 3 bps out of range", "term_discounts.1.bps", bps_out_of_range, 0),
-    ("rule 4 discount not monotonic", "term_discounts", discount_not_monotonic, 0),
-    ("rule 5 effective_from before today", "effective_from", keep, 1),
-    ("rule 6 max_free_days below free_days", "products.private_office.max_free_days",
-     max_free_below_free, 0),
+def check_rule6(failures):
+    """Rule 6: max_free_days may not be smaller than free_days."""
+    document = details()
+    document["products"][1]["max_free_days"] = 1
+    expected = "products.private_office.max_free_days"
+    if expected not in errors_of(document, TODAY):
+        failures.append("rule 6: " + expected + " was not reported")
+
+
+def check_untouched_version(failures):
+    """The untouched version must have no errors at all."""
+    if errors_of(details(), TODAY):
+        failures.append("untouched version: expected no errors")
+
+
+CHECKS = [
+    check_rule1,
+    check_rule2,
+    check_rule3,
+    check_rule4,
+    check_rule5,
+    check_rule6,
+    check_untouched_version,
 ]
 
 
 def main():
-    failures = rule1_every_product_type_is_required()
-    for rule, expected_path, mutate, days_moved in CASES:
-        failure = run_case(rule, expected_path, mutate, days_moved)
-        if failure is not None:
-            failures.append(failure)
-    untouched = version()
-    errors = validate(details=untouched["details"],
-                      effective_from=untouched["effective_from"],
-                      today=BUSINESS_DATE)
-    if errors:
-        failures.append("untouched version: expected no errors, got " + str(errors))
+    failures = []
+    for check in CHECKS:
+        check(failures)
     for failure in failures:
         print("FAIL " + failure)
-    total = len(CASES) + 2      # rule 1 (all four product types) + rules 2-6 + untouched version
-    print(str(total - len(failures)) + "/" + str(total) + " checks passed")
+    print(str(len(CHECKS) - len(failures)) + "/" + str(len(CHECKS)) + " checks passed")
     return 0 if not failures else 1
 
 
