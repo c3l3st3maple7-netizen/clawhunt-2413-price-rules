@@ -9,7 +9,7 @@ date. All three are passed by keyword, with a fixed date, so the result never de
 machine clock.
 """
 
-import datetime as dt
+from datetime import date, timedelta
 import sys
 from pathlib import Path
 
@@ -22,7 +22,7 @@ else:
 
 from app.price_rules import validate
 
-TODAY = dt.date(2026, 12, 10)
+TODAY = date(2026, 12, 10)
 TYPES = ("workstation", "private_office", "meeting_room", "event_space")
 
 
@@ -79,15 +79,19 @@ def rule3():
 
 
 def rule4():
+    """Both brackets stay inside 0..10000, so only the monotonicity rule can fire."""
     document = details()
-    document["term_discounts"][1]["bps"] = -1
-    expected = "term_discounts"
-    return [] if expected in paths(document, TODAY) else [expected]
+    document["term_discounts"] = [
+        {"min_term_months": 12, "bps": 500},
+        {"min_term_months": 24, "bps": 100},
+    ]
+    found = paths(document, TODAY)
+    return [] if found == {"term_discounts"} else [str(sorted(found))]
 
 
 def rule5():
     expected = "effective_from"
-    if expected in paths(details(), TODAY + dt.timedelta(days=1)):
+    if expected in paths(details(), TODAY + timedelta(days=1)):
         return []
     return [expected]
 
