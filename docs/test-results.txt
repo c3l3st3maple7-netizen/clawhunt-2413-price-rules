@@ -152,4 +152,4 @@ tests/test_price_rules.py::test_valid_document_in_details_fixture_is_the_documen
     from starlette.testclient import TestClient as TestClient  # noqa
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================== 138 passed, 1 warning in 100.68s (0:01:40) ==================
+================== 138 passed, 1 warning in 104.13s (0:01:44) ==================
