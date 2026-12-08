@@ -6,6 +6,10 @@ and `AUTH_MODE` accepts only `hmac`. The tests below pin that down.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import time
 
 import pytest
@@ -103,11 +107,38 @@ def test_signed_site_scope_is_enforced(client: TestClient) -> None:
 
 def test_verify_principal_round_trip() -> None:
     payload, signature = sign_principal(
-        {"org_id": "org-9", "role": "sys_admin", "user": "admin", "exp": 2_000_000_000},
+        {"org_id": "org-9", "role": "sys_admin", "user": "admin",
+         "iat": 1_999_998_000, "exp": 2_000_000_000},
         IAM_SECRET,
     )
     principal = verify_principal(payload, signature, IAM_SECRET, now=1_999_999_000)
     assert (principal.org_id, principal.role, principal.user) == ("org-9", "sys_admin", "admin")
+
+
+def test_missing_issued_at_is_401(client: TestClient) -> None:
+    """A gateway that mints a token without iat proves nothing about its lifetime."""
+    claims = {"org_id": "org-1", "role": "sales_rep", "user": "rep-1",
+              "exp": int(time.time()) + 300}
+    payload = base64.urlsafe_b64encode(
+        json.dumps(claims, separators=(",", ":"), sort_keys=True).encode()
+    ).rstrip(b"=").decode()
+    signature = hmac.new(IAM_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    headers = {"X-Principal": payload, "X-IAM-Signature": signature}
+    assert client.get(BASE, headers=headers).status_code == 401
+
+
+def test_token_lifetime_is_bounded_from_issuance(client: TestClient) -> None:
+    """exp - iat above one hour is refused even when exp alone looks acceptable."""
+    issued = int(time.time())
+    headers = signed_headers({"org_id": "org-1", "role": "sales_rep", "user": "rep-1",
+                              "iat": issued - 7_200, "exp": issued + 60})
+    assert client.get(BASE, headers=headers).status_code == 401
+
+
+def test_future_issued_at_is_401(client: TestClient) -> None:
+    headers = signed_headers({"org_id": "org-1", "role": "sales_rep", "user": "rep-1",
+                              "iat": int(time.time()) + 600, "exp": int(time.time()) + 900})
+    assert client.get(BASE, headers=headers).status_code == 401
 
 
 def test_missing_signature_is_auth_error() -> None:

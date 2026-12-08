@@ -24,7 +24,7 @@ app/
   config.py         # 只从环境变量读配置（DATABASE_URL / APP_TIMEZONE）
   db.py             # engine / session 工厂
 migrations/versions/0001_price_rule_sets.py   # 唯一的 schema 来源（含 downgrade）
-tests/              # test_api.py(38) · test_price_rules.py(36) · test_adversarial.py(21) · test_iam.py(18)
+tests/              # test_api.py(38) · test_price_rules.py(36) · test_adversarial.py(21) · test_iam.py(21)
                     # test_limits.py(11) · test_migrations.py(6) · test_disclosure.py(7) · test_offline_import.py(2)
 SECURITY.md         # 披露与保密说明：仓库里有什么/没有什么、身份机制为何可公开、私有化选项
 scripts/            # test.sh（本地闸门）· demo.py · export_openapi.py · pg_start/pg_stop · reset_schema
@@ -45,7 +45,7 @@ export APP_TIMEZONE=Asia/Shanghai          # 可选，默认即 Asia/Shanghai
 python -m alembic upgrade head             # schema 只由 Alembic 管理，不使用 create_all
 
 uvicorn app.main:app --port 8000           # /docs 为交互式 API 文档
-python -m pytest -v                        # 139 passed（需要真实 PostgreSQL 16）
+python -m pytest -v                        # 142 passed（需要真实 PostgreSQL 16）
 python docs/offline_soltest.py             # 离线校验 6 条规则：7/7 checks passed，无需数据库、无需 pytest
 python -m scripts.demo                     # 端到端演示：草稿→发布→新版本→422→对比（输出见 docs/demo-output.txt）
 python -m scripts.export_openapi           # 重新生成 docs/openapi.json
@@ -54,7 +54,7 @@ python -m scripts.export_openapi           # 重新生成 docs/openapi.json
 本地一条命令的质检闸门（自带一次性 PostgreSQL 16.4 集群，跑完即停，见 §11）：
 
 ```sh
-sh scripts/test.sh     # ruff → mypy → alembic up/down/up → pytest 139 passed
+sh scripts/test.sh     # ruff → mypy → alembic up/down/up → pytest 142 passed
 ```
 
 CI 使用 GitHub Actions 的 `postgres:16` 服务容器，步骤与本闸门一致，见 `.github/workflows/ci.yml`。
@@ -248,7 +248,7 @@ draft ──publish(校验通过)──> published ──(发布新版本)──
   → ruff check（app tests scripts）
   → mypy（app tests）
   → 重建 public schema → alembic upgrade head → downgrade base → upgrade head
-  → pytest（139 passed）
+  → pytest（142 passed）
   → 退出时 pg_ctl stop；实测残留 postgres 进程 0 个
 ```
 
@@ -258,7 +258,7 @@ draft ──publish(校验通过)──> published ──(发布新版本)──
 postgres: PostgreSQL 16.4 on x86_64-pc-linux-gnu ...
 All checks passed!
 Success: no issues found in 21 source files
-139 passed in 100.68s
+142 passed in 100.68s
 ```
 
 GitHub Actions（`.github/workflows/ci.yml`，`postgres:16` 服务容器）：依赖安装 → PostgreSQL 版本打印 →

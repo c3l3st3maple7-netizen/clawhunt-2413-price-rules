@@ -28,6 +28,7 @@ else:
 from app.price_rules import validate
 
 BUSINESS_DATE = dt.date(2026, 12, 10)
+PRODUCT_TYPES = ("workstation", "private_office", "meeting_room", "event_space")
 
 
 def version():
@@ -59,18 +60,20 @@ def version():
 
 
 def rule1_every_product_type_is_required():
-    """Dropping any one of the four product types must report that type's missing price."""
+    """Leaving out any one product type must report that type's missing-price path."""
     problems = []
-    for index in range(4):
+    for missing in PRODUCT_TYPES:
         version_row = version()
-        product_type = version_row["details"]["products"][index]["product_type"]
-        version_row["details"]["products"].pop(index)
+        version_row["details"]["products"] = [
+            product for product in version_row["details"]["products"]
+            if product["product_type"] != missing
+        ]
         errors = validate(details=version_row["details"],
                           effective_from=version_row["effective_from"],
                           today=BUSINESS_DATE)
-        expected_path = "products." + product_type + ".list_price_cents"
+        expected_path = "products." + missing + ".list_price_cents"
         if expected_path not in {error["path"] for error in errors}:
-            problems.append("rule 1: " + product_type + " was not reported")
+            problems.append("rule 1: " + missing + " was not reported")
     return problems
 
 

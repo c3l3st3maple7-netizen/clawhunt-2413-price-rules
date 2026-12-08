@@ -8,6 +8,9 @@ by the identity gateway:
     X-Principal:     base64url(JSON claims)   {"org_id": "...", "role": "site_lead",
                                                "user": "...", "site_id": "..." | null,
                                                "iat": 1765000000, "exp": 1765000300}
+`iat` (issued at) and `exp` are both required: exp - iat must not exceed one hour, so the
+gateway cannot mint a month-long token and a caller cannot stretch the window by editing exp
+(the signature covers both fields anyway).
     X-IAM-Signature: hex HMAC-SHA256(IAM_SHARED_SECRET, X-Principal)
 
 The signature and the expiry are verified on every request, and no plain role header is
@@ -33,6 +36,7 @@ from app.config import SettingsError
 from app.schemas import Principal
 
 MIN_SECRET_LENGTH = 16
+CLOCK_SKEW_SECONDS = 60
 
 
 class AuthError(Exception):
@@ -76,6 +80,7 @@ def _b64decode(text: str) -> bytes:
 
 def sign_principal(claims: dict[str, Any], secret: str) -> tuple[str, str]:
     """Mint (X-Principal, X-IAM-Signature) the way the gateway does. Used by tests/demo."""
+    claims = {"iat": int(time.time()), **claims}  # issued-at is part of every signed claim
     payload = _b64encode(
         json.dumps(claims, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode()
     )
@@ -121,10 +126,19 @@ def verify_principal(
 
     current = int(now if now is not None else time.time())
     expires = claims.get("exp")
+    issued = claims.get("iat")
     if isinstance(expires, bool) or not isinstance(expires, (int, float)):
         raise AuthError("身份缺少过期时间 exp")
+    if isinstance(issued, bool) or not isinstance(issued, (int, float)):
+        raise AuthError("身份缺少签发时间 iat")
+    if int(issued) > current + CLOCK_SKEW_SECONDS:
+        raise AuthError("身份签发时间在未来")
     if int(expires) < current:
         raise AuthError("身份已过期")
+    # Both bounds: the token must not outlive its window from issuance (client cannot stretch
+    # it by sending a far-future exp) and must not extend past the lifetime the gateway allows.
+    if int(expires) - int(issued) > max_ttl_seconds:
+        raise AuthError("身份有效期过长，请由网关重新签发")
     if int(expires) - current > max_ttl_seconds:
         raise AuthError("身份有效期过长，请由网关重新签发")
 
