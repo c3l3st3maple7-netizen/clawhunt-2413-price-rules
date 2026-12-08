@@ -8,7 +8,7 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 }
 --- 新建草稿 v1 (201)
 {
-  "id": "c305ca20-f740-4e20-af3d-86130538540e",
+  "id": "2c4007ac-6613-47cb-8cf1-f99d462ee10f",
   "version_no": 1,
   "status": "draft"
 }
@@ -16,7 +16,7 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 {
   "status": "published",
   "published_by": "demo-lead",
-  "published_at": "2026-12-08T16:15:12.346320Z"
+  "published_at": "2026-12-08T16:29:03.616927Z"
 }
 --- 列表：v1 已归档、v2 生效
 [
@@ -45,13 +45,13 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 --- 版本对比 v1 → v2 (200)
 {
   "from": {
-    "id": "c305ca20-f740-4e20-af3d-86130538540e",
+    "id": "2c4007ac-6613-47cb-8cf1-f99d462ee10f",
     "version_no": 1,
     "status": "archived",
     "effective_from": "2026-12-12"
   },
   "to": {
-    "id": "d8a2df5b-3ec1-46b8-bcc7-0a2977c0b9b5",
+    "id": "ec3eeb47-9ff7-4367-b9e8-67bf76b51f94",
     "version_no": 2,
     "status": "published",
     "effective_from": "2026-12-29"

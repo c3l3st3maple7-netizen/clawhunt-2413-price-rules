@@ -258,7 +258,7 @@ draft ──publish(校验通过)──> published ──(发布新版本)──
 postgres: PostgreSQL 16.4 on x86_64-pc-linux-gnu ...
 All checks passed!
 Success: no issues found in 21 source files
-138 passed in 97.77s
+138 passed in 100.68s
 ```
 
 GitHub Actions（`.github/workflows/ci.yml`，`postgres:16` 服务容器）：依赖安装 → PostgreSQL 版本打印 →

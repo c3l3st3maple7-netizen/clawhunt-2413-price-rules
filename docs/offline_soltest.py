@@ -13,7 +13,13 @@ import datetime as dt
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Works from any directory inside the repository: walk up until app/price_rules.py is found.
+for candidate in Path(__file__).resolve().parents:
+    if (candidate / "app" / "price_rules.py").exists():
+        sys.path.insert(0, str(candidate))
+        break
+else:
+    raise SystemExit("app/price_rules.py not found — run this file inside the repository")
 
 from app.price_rules import validate  # noqa: E402  (path set above so the file runs anywhere)
 
